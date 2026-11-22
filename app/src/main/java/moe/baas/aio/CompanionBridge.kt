@@ -2,6 +2,8 @@ package moe.baas.aio
 
 import android.os.ParcelFileDescriptor
 import android.system.Os
+import android.system.OsConstants
+import android.system.StructTimeval
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.util.UUID
@@ -25,6 +27,10 @@ class CompanionBridge(private val broker: ISocketBroker) : AutoCloseable {
     }
 
     private fun openChannel(): Channel {
+        try { return openPairedChannel() }
+        catch (error: Exception) {
+            DebugTrace.log("App socketpair unavailable; using broker socket: $error", 2)
+        }
         var last: Throwable? = null
         repeat(3) {
             val channel = Channel(broker.openCompanionSocket())
@@ -38,6 +44,24 @@ class CompanionBridge(private val broker: ISocketBroker) : AutoCloseable {
             }
         }
         throw checkNotNull(last)
+    }
+
+    private fun openPairedChannel(): Channel {
+        // App-created sockets retain the app's SELinux label across the Binder handoff.
+        val (local, peer) = ParcelFileDescriptor.createSocketPair()
+        try {
+            peer.use {
+                for (option in intArrayOf(OsConstants.SO_SNDTIMEO, OsConstants.SO_RCVTIMEO)) {
+                    Os.setsockoptTimeval(local.fileDescriptor, OsConstants.SOL_SOCKET, option,
+                        StructTimeval.fromMillis(20_000))
+                }
+                check(broker.attachCompanionSocket(it)) { "Companion channel limit reached" }
+            }
+            return Channel(local).also { it.request(JSONObject().put("cmd", "ping")) }
+        } catch (error: Throwable) {
+            local.close()
+            throw error
+        }
     }
 
     fun command(json: String): String {

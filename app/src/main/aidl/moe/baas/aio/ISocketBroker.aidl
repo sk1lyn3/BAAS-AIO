@@ -24,4 +24,5 @@ interface ISocketBroker {
     void finishManagedScreen();
     void writeLocalizeConfig(String packageName, String content);
     String debugStallState();
+    boolean attachCompanionSocket(in ParcelFileDescriptor peer);
 }

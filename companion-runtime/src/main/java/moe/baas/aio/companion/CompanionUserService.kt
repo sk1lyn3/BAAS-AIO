@@ -135,6 +135,9 @@ class CompanionUserService : ICompanionService.Stub(), AutoCloseable {
         } catch (e: Exception) { state.setError(e); false }
     }
 
+    // The embedded broker hands ownership of the received descriptor to the socket server.
+    fun attachSocket(peer: android.os.ParcelFileDescriptor): Boolean = socketServer.attach(peer)
+
     // Capture stays outside the service monitor: input must not block frame transfer.
     fun captureFrame(): NativeFrame {
         val id = state.displayId

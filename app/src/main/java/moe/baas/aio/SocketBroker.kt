@@ -17,7 +17,7 @@ import java.io.File
 /** AIO owns its Companion runtime inside this Shizuku root/ADB process. */
 class SocketBroker : ISocketBroker.Stub() {
     companion object {
-        const val SERVICE_VERSION = 55
+        const val SERVICE_VERSION = 57
         fun serviceArgs(context: android.content.Context) =
             rikka.shizuku.Shizuku.UserServiceArgs(android.content.ComponentName(context, SocketBroker::class.java))
                 .daemon(false).processNameSuffix("aio-broker").debuggable(BuildConfig.DEBUG)
@@ -310,6 +310,13 @@ class SocketBroker : ISocketBroker.Stub() {
     } catch (error: Exception) {
         val cause = (error as? java.lang.reflect.InvocationTargetException)?.targetException ?: error
         throw IllegalStateException("AIO device runtime failed: ${cause.message ?: cause.javaClass.simpleName}; check Shizuku permission", cause)
+    }
+
+    override fun attachCompanionSocket(peer: ParcelFileDescriptor): Boolean = try {
+        companion().attachSocket(peer)
+    } catch (error: Exception) {
+        peer.close()
+        throw error
     }
 
     override fun ping() = "uid=${android.os.Process.myUid()} pid=${android.os.Process.myPid()} runtime=embedded"
