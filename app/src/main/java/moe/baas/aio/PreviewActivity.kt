@@ -72,6 +72,9 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
     }
     private val previewOwner = android.os.Binder()
     private val worker = Executors.newSingleThreadExecutor()
+    private val touchQueue = PreviewTouchQueue(worker, {
+        !resuming && !closed && ready && acceptingTouch && TaskRuntime.allowsManualInput
+    }, ::failure)
     private lateinit var surface: SurfaceView
     /** FrameLayout parent of the SurfaceView (layoutSurface letterboxes inside it); hosted by Compose. */
     protected lateinit var surfaceHost: FrameLayout
@@ -188,6 +191,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (TaskRuntime.state == "paused") {
             // Drain queued manual events before the service cancels the gesture and resumes.
             resuming = true; active = false; updateControls()
+            touchQueue.cancel()
             worker.execute { runOnUiThread {
                 if (!closed && TaskRuntime.state == "paused")
                     startService(Intent(this@PreviewActivity, TaskService::class.java).setAction(TaskService.RESUME))
@@ -220,6 +224,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (TaskRuntime.isActive) return
         val service = broker ?: return
         acceptingTouch = false; active = false
+        touchQueue.cancel()
         worker.execute { try { updateDisplay(service.closePreviewGame()) } catch (e: Throwable) { failure(e) } }
     }
     private fun updateScreenAwake() {
@@ -374,6 +379,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
             onPreviewState(state.getBoolean("alive"))
             if (!state.getBoolean("alive")) {
                 ready = false; connectedDisplay = -1
+                touchQueue.cancel(); active = false
                 updateControls()
                 updateStatus(if (TaskRuntime.isActive) "Waiting for task display…" else "Preview idle · Start a game or task")
                 return@runOnUiThread
@@ -387,6 +393,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
             })
             val id = state.getInt("displayId")
             if (connectedDisplay != id) {
+                touchQueue.cancel(); active = false
                 connectedDisplay = id; width = state.getInt("width"); height = state.getInt("height")
                 layoutSurface(); attach()
             }
@@ -421,6 +428,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (PreviewDiagnostics.consumesManualInput(this)) return true
         if (resuming || !TaskRuntime.allowsManualInput) return true
         if (!acceptingTouch || !ready || closed) return false
+        val service = broker ?: return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) active = true
         if (!active) return false
         val copy = MotionEvent.obtain(event)
@@ -433,7 +441,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
             copy.metaState, copy.buttonState, 1f, 1f, copy.deviceId, copy.edgeFlags, copy.source, copy.flags)
         copy.recycle()
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) active = false
-        worker.execute { try { if (resuming || !TaskRuntime.allowsManualInput) return@execute; check(broker?.touch(mapped) == true) { "Touch injection failed" } } catch (e: Throwable) { failure(e) } finally { mapped.recycle() } }
+        if (!touchQueue.offer(service, mapped)) active = false
         return true
     }
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -445,6 +453,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         DebugTrace.log("Preview surface destroyed display=$connectedDisplay closed=$closed task=${TaskRuntime.state}")
         acceptingTouch = false; active = false
+        touchQueue.cancel()
         if (closed) return
         worker.execute { try { broker?.setPreviewSurface(null, previewOwner) } catch (e: Throwable) { failure(e) } }
     }
@@ -500,6 +509,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
     }
     override fun onDestroy() {
         closed = true; acceptingTouch = false; active = false
+        touchQueue.cancel()
         connectionHandler.removeCallbacksAndMessages(null)
         Shizuku.removeBinderDeadListener(dead)
         TaskRuntime.remove(taskChanged)

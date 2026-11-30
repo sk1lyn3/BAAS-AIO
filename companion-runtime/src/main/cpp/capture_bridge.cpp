@@ -9,11 +9,13 @@
 #include <zlib.h>
 
 #include <cstdint>
+#include <array>
 #include <atomic>
-#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <memory>
 #include <string>
 #include <thread>
 #include <time.h>
@@ -33,15 +35,20 @@ struct Capturer {
     ANativeWindow *window = nullptr;
     int width = 0;
     int height = 0;
-    std::atomic<bool> stopping{false};
+    std::mutex signal_lock;
+    std::condition_variable available;
+    bool stopping = false;
+    bool image_available = false;
     std::thread worker;
 };
 
-// JNI lifecycle calls serialize here. Never join a worker while holding g_lock.
+// JNI lifecycle calls serialize here. Never join/delete a reader under a frame/signal lock.
 std::mutex g_lifecycle_lock;
 std::mutex g_lock;
 Capturer *g_capturer = nullptr;
-std::vector<uint8_t> g_rgba;
+using Frame = std::vector<uint8_t>;
+std::array<std::shared_ptr<Frame>, 3> g_frames;
+std::shared_ptr<Frame> g_latest;
 int g_width = 0;
 int g_height = 0;
 uint64_t g_frame_count = 0;
@@ -156,17 +163,24 @@ std::vector<uint8_t> encode_png(const std::vector<uint8_t> &rgba, int width, int
 
 void release_capturer() {
     if (g_capturer) {
-        g_capturer->stopping = true;
+        {
+            std::lock_guard<std::mutex> lock(g_capturer->signal_lock);
+            g_capturer->stopping = true;
+        }
+        g_capturer->available.notify_one();
         if (g_capturer->worker.joinable()) g_capturer->worker.join();
         preview_stop();
         if (g_capturer->reader) {
+            AImageReader_setImageListener(g_capturer->reader, nullptr);
+            // Keep callback context alive until the reader's callback thread has stopped.
             AImageReader_delete(g_capturer->reader);
         }
         delete g_capturer;
         g_capturer = nullptr;
     }
     std::lock_guard<std::mutex> guard(g_lock);
-    g_rgba.clear();
+    g_latest.reset();
+    g_frames = {};
     g_width = 0;
     g_height = 0;
     g_frame_count = 0;
@@ -216,6 +230,18 @@ void acquire_frame(AImageReader *reader) {
         AImage_delete(image);
         return;
     }
+    std::shared_ptr<Frame> copy;
+    {
+        std::lock_guard<std::mutex> guard(g_lock);
+        for (const auto &slot : g_frames) {
+            // A screenshot holds a shared snapshot until PNG encoding finishes.
+            if (slot != g_latest && slot.use_count() == 1) { copy = slot; break; }
+        }
+    }
+    if (!copy) {
+        if (!preview_offer(image)) AImage_delete(image);
+        return;
+    }
     void *addr = nullptr;
     CAPTURE_PROBE(capture_stage(CaptureStage::LOCK));
     const auto lock_status = AHardwareBuffer_lock(buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN,
@@ -227,11 +253,10 @@ void acquire_frame(AImageReader *reader) {
     }
 
     CAPTURE_PROBE(capture_stage(CaptureStage::COPY));
-    std::vector<uint8_t> copy;
-    copy.resize(static_cast<size_t>(desc.width) * desc.height * 4);
+    copy->resize(static_cast<size_t>(desc.width) * desc.height * 4);
     const auto *src = static_cast<const uint8_t *>(addr);
     for (uint32_t y = 0; y < desc.height; ++y) {
-        memcpy(copy.data() + static_cast<size_t>(y) * desc.width * 4,
+        memcpy(copy->data() + static_cast<size_t>(y) * desc.width * 4,
                src + static_cast<size_t>(y) * desc.stride * 4,
                static_cast<size_t>(desc.width) * 4);
     }
@@ -245,7 +270,7 @@ void acquire_frame(AImageReader *reader) {
     CAPTURE_PROBE(capture_stage(CaptureStage::PUBLISH));
     {
         std::lock_guard<std::mutex> guard(g_lock);
-        g_rgba.swap(copy);
+        g_latest = std::move(copy);
         g_width = static_cast<int>(desc.width);
         g_height = static_cast<int>(desc.height);
         ++g_frame_count;
@@ -255,17 +280,26 @@ void acquire_frame(AImageReader *reader) {
 
 void capture_loop(Capturer *capturer) {
     CAPTURE_PROBE(g_capture_tid.store(gettid(), std::memory_order_relaxed));
-    // No NDK image callback: reader close cannot join a callback waiting on
-    // the reader mutex. All acquired images are released before this join ends.
-    while (!capturer->stopping) {
-        // Budget the whole iteration: sleeping another 16 ms after the CPU copy
-        // throttles a 60 Hz source to about 40 FPS on slower devices.
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(16);
+    while (true) {
+        CAPTURE_PROBE(capture_stage(CaptureStage::WAIT));
+        {
+            std::unique_lock<std::mutex> lock(capturer->signal_lock);
+            capturer->available.wait(lock, [&] { return capturer->stopping || capturer->image_available; });
+            if (capturer->stopping) break;
+            capturer->image_available = false;
+        }
         CAPTURE_PROBE(g_capture_loops.fetch_add(1, std::memory_order_relaxed));
         acquire_frame(capturer->reader);
-        CAPTURE_PROBE(capture_stage(CaptureStage::WAIT));
-        std::this_thread::sleep_until(deadline);
     }
+}
+
+void image_available(void *context, AImageReader *) {
+    auto *capturer = static_cast<Capturer *>(context);
+    // Never acquire images or call into the reader here: teardown may hold its mutex.
+    std::lock_guard<std::mutex> lock(capturer->signal_lock);
+    if (capturer->stopping) return;
+    capturer->image_available = true;
+    capturer->available.notify_one();
 }
 } // namespace
 
@@ -301,8 +335,19 @@ Java_moe_baas_aio_companion_NativeCaptureBridge_setup(JNIEnv *env, jclass, jint 
     }
 
     g_capturer = capturer;
+    {
+        std::lock_guard<std::mutex> frame_guard(g_lock);
+        for (auto &slot : g_frames) slot = std::make_shared<Frame>(static_cast<size_t>(width) * height * 4);
+    }
     jobject surface = ANativeWindow_toSurface(env, capturer->window);
     if (!surface) {
+        release_capturer();
+        return nullptr;
+    }
+    AImageReader_ImageListener listener{capturer, image_available};
+    status = AImageReader_setImageListener(capturer->reader, &listener);
+    if (status != AMEDIA_OK) {
+        LOGE("AImageReader_setImageListener failed: %d", status);
         release_capturer();
         return nullptr;
     }
@@ -326,19 +371,19 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_moe_baas_aio_companion_NativeCaptureBridge_saveLatestPng(JNIEnv *env, jclass, jstring path) {
     if (!path) return JNI_FALSE;
 
-    std::vector<uint8_t> rgba;
+    std::shared_ptr<const Frame> snapshot;
     int width;
     int height;
     {
         std::lock_guard<std::mutex> guard(g_lock);
-        rgba = g_rgba;
+        snapshot = g_latest;
         width = g_width;
         height = g_height;
     }
-    if (rgba.empty()) return JNI_FALSE;
+    if (!snapshot) return JNI_FALSE;
 
     const char *chars = env->GetStringUTFChars(path, nullptr);
-    std::vector<uint8_t> png = encode_png(rgba, width, height);
+    std::vector<uint8_t> png = encode_png(*snapshot, width, height);
     FILE *file = chars ? fopen(chars, "wb") : nullptr;
     bool ok = file && !png.empty() && fwrite(png.data(), 1, png.size(), file) == png.size();
     if (file && fclose(file) != 0) ok = false;
@@ -384,18 +429,19 @@ Java_moe_baas_aio_companion_NativeCaptureBridge_captureProbeDebug(JNIEnv *env, j
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_moe_baas_aio_companion_NativeCaptureBridge_captureFrame(JNIEnv *env, jclass) {
-    std::vector<uint8_t> rgba;
+    std::shared_ptr<const Frame> snapshot;
     int width, height;
     jlong id, timestamp;
     {
         std::lock_guard<std::mutex> guard(g_lock);
-        rgba = g_rgba;
+        snapshot = g_latest;
         width = g_width;
         height = g_height;
         id = static_cast<jlong>(g_frame_count);
         timestamp = g_frame_time_ns;
     }
-    if (rgba.empty()) return nullptr;
+    if (!snapshot) return nullptr;
+    const auto &rgba = *snapshot;
     uint64_t sum = 0, nonblack = 0;
     for (size_t i = 0; i < rgba.size(); i += 4) {
         sum += rgba[i] + rgba[i + 1] + rgba[i + 2];
