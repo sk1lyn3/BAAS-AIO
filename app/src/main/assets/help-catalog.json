@@ -4,6 +4,10 @@
     "managed_wake_before_run"
   ],
   "entries": {
+    "clear_friend_white_list": {
+      "title": "好友白名单",
+      "summary": "填写需要保留的好友码（不是昵称），用英文逗号、中文逗号或换行分隔。好友码区分大小写；白名单内的好友不会被清理。"
+    },
     "final_restriction_rls_employ_formation_method": {
       "title": "编队方式",
       "summary": "使用当前编队，或复制其他玩家的通关编队。复制成功后会尝试使用第 1 组第 1 个预设编队。"
