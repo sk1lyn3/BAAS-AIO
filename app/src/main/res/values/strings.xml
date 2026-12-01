@@ -91,7 +91,8 @@
     <string name="schedule_add_disabled">添加禁用时段</string>
     <string name="schedule_pre_tasks">前置任务</string>
     <string name="schedule_post_tasks">后置任务</string>
-    <string name="schedule_parameters">执行参数</string>
+    <string name="schedule_parameters">任务参数</string>
+    <string name="schedule_time">执行时间</string>
     <string name="schedule_failed">调度设置失败</string>
     <string name="label_item_count">%1$s · %2$d 项</string>
     <string name="config_title">配置设置</string>

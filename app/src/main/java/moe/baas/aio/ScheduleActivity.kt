@@ -5,6 +5,7 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +42,9 @@ class SchedulePage(activity: Activity, intent: Intent, close: () -> Unit) : Pane
     private lateinit var original: String
     private lateinit var draft: JSONObject
     private lateinit var profileName: String
+    private var parameters: ConfigForm? = null
+    private var selectedTab by mutableIntStateOf(0)
+    private val changed: (String) -> Unit = { runOnUiThread { parameters?.refreshEnabled() } }
     private val beijing = TimeZone.getTimeZone("GMT+08:00")
     private val decimal = NumberRules(integer = false)
     /** Former NumberInput views: recreated (reset to the draft) on every render(). */
@@ -58,10 +62,13 @@ class SchedulePage(activity: Activity, intent: Intent, close: () -> Unit) : Pane
             original = state?.getString("original") ?: (0 until events.length()).map { events.getJSONObject(it) }.first { it.getString("func_name") == name }.toString()
             draft = JSONObject(state?.getString("draft") ?: original)
             profileName = store.get(profileId).name
+            if (settings != null) parameters = ConfigForm(this, profileId, state?.getBundle("parameters"))
+            selectedTab = if (parameters == null) 1 else state?.getInt("selectedTab", 0) ?: 0
         } catch (error: Exception) {
             UiTheme.dialog(this).setMessage(error.message).setPositiveButton(getString(R.string.action_back)) { _, _ -> finish() }.show(); return
         }
         show(); render()
+        TaskRuntime.observe(changed)
     }
     private fun capture() {
         val p = requireNotNull(decimal.value(priority)) { getString(R.string.schedule_invalid_priority) }.toDouble(); val i = requireNotNull(decimal.value(interval)) { getString(R.string.schedule_invalid_interval) }.toDouble()
@@ -88,11 +95,28 @@ class SchedulePage(activity: Activity, intent: Intent, close: () -> Unit) : Pane
                 button(getString(R.string.action_back), Modifier.weight(1f).item()) { leave() }()
             }
             BText(profileName, 12f, modifier = Modifier.fillMaxWidth().item())
-            val sc = androidx.compose.foundation.rememberScrollState()
-            Column(Modifier.weight(1f).fillMaxWidth().fadingScrollbar(sc).verticalScroll(sc)) { Fields() }
+            val form = parameters
+            form?.stamp
+            if (form != null) Segments(listOf(getString(R.string.schedule_parameters), getString(R.string.schedule_time)),
+                selectedTab, Modifier.fillMaxWidth().item()) { selectedTab = it }
+            val parameterScroll = rememberScrollState()
+            val timeScroll = rememberScrollState()
+            val editingParameters = form != null && selectedTab == 0
+            val scroll = if (editingParameters) parameterScroll else timeScroll
+            Column(Modifier.weight(1f).fillMaxWidth().fadingScrollbar(scroll).verticalScroll(scroll)) {
+                if (editingParameters && form != null) {
+                    val group = requireNotNull(settings)
+                    val title = if (group == form.catalog.otherSection) ConfigCatalog.OTHER else form.catalog.groups.getJSONObject(group).getString("title")
+                    BText(title, 12f, Ui.Muted, Modifier.fillMaxWidth().item())
+                    BCard(Modifier.fillMaxWidth().item()) {
+                        if (group == form.catalog.otherSection) form.OtherFields() else form.Fields(group)
+                    }
+                } else Fields()
+            }
             Row(Modifier.fillMaxWidth().item(), verticalAlignment = Alignment.Top) {
                 button(getString(R.string.action_cancel), Modifier.weight(1f).item()) { leave() }()
-                button(getString(R.string.action_save), Modifier.weight(1f).item(), primary = true) { capture(); store.saveEvent(profileId, name, original, changes()); finish() }()
+                BButton(getString(R.string.action_save), Modifier.weight(1f).item(), primary = true,
+                    enabled = !editingParameters || (form != null && form.canEdit && form.valid && form.dirty)) { safely { save() } }
             }
         }
     }
@@ -145,11 +169,16 @@ class SchedulePage(activity: Activity, intent: Intent, close: () -> Unit) : Pane
         for ((key, label) in listOf("pre_task" to getString(R.string.schedule_pre_tasks), "post_task" to getString(R.string.schedule_post_tasks))) {
             button(getString(R.string.label_item_count, label, draft.getJSONArray(key).length()), full) { capture(); chooseTasks(key, label) }()
         }
-        settings?.let { group ->
-            button(getString(R.string.schedule_parameters), full) {
-                startActivity(Intent(this@SchedulePage, ConfigActivity::class.java).putExtra("profileId", profileId).putExtra("group", group))
-            }()
+    }
+    private fun save() {
+        // Each tab saves its own file; switching tabs keeps both drafts intact.
+        if (parameters != null && selectedTab == 0) parameters!!.save()
+        else {
+            capture(); store.saveEvent(profileId, name, original, changes())
+            original = draft.toString()
         }
+        if (parameters == null) finish()
+        else Toast.makeText(this, getString(R.string.status_saved), Toast.LENGTH_SHORT).show()
     }
     private fun clock(at: JSONArray) = "%02d:%02d:%02d".format(at.getInt(0), at.getInt(1), at.getInt(2))
     // event.json stores reset clocks in UTC; only the editor converts to Beijing time.
@@ -180,14 +209,21 @@ class SchedulePage(activity: Activity, intent: Intent, close: () -> Unit) : Pane
     private fun leave() = safely {
         if (!::draft.isInitialized) { finish(); return@safely }
         val modified = try { capture(); changes().length() > 0 } catch (_: Exception) { true }
-        if (!modified) finish()
+        if (!modified && parameters?.dirty != true) finish()
         else UiTheme.dialog(this).setMessage(getString(R.string.confirm_discard_changes)).setNegativeButton(getString(R.string.action_continue_editing), null).setPositiveButton(getString(R.string.action_discard)) { _, _ -> finish() }.show()
     }
     override fun onBackPressed() = leave()
+    override fun onResume() {
+        super.onResume()
+        parameters?.let { it.reloadIfClean(); it.refreshEnabled() }
+    }
+    override fun onDestroy() { TaskRuntime.remove(changed); super.onDestroy() }
     override fun onSaveInstanceState(state: Bundle) {
         if (::draft.isInitialized) {
             try { capture() } catch (_: Exception) {}
             state.putString("profileId", profileId); state.putString("name", name); state.putString("original", original); state.putString("draft", draft.toString())
+            parameters?.let { state.putBundle("parameters", it.saveState()) }
+            state.putInt("selectedTab", selectedTab)
         }; super.onSaveInstanceState(state)
     }
     private fun safely(action: () -> Unit) {
