@@ -113,14 +113,16 @@ class LogModel {
                 val (live, search, filter) = request
                 val emptyText = context.getString(if (search.isBlank() && filter == 0) R.string.log_empty else R.string.log_no_matches)
                 if (request == rendered) return@collect
-                delay(maxOf(0L, 200L - (SystemClock.uptimeMillis() - lastRenderAt)))
+                // Rate-limit incoming lines, not an explicit filter change.
+                if (windowFilter == (search to filter)) delay(maxOf(0L, 200L - (SystemClock.uptimeMillis() - lastRenderAt)))
                 val previous = window
                 val previousFilter = windowFilter
                 val loaded = withContext(Dispatchers.IO) {
                     TaskLog.attach(context.filesDir)
                     val entries = JSONArray(live)
                     val first = entries.optJSONObject(0)?.optLong("sequence") ?: 0L
-                    val base = if (previous == null || previousFilter != (search to filter) || first > previous.sequence + 1)
+                    val base = if (previous == null || previousFilter != (search to filter) ||
+                        previous.generation != TaskLog.generation || first > previous.sequence + 1)
                         runCatching { TaskLog.tail(search, filter) }.getOrElse { TaskLog.Window(emptyList(), 0) }
                     else previous
                     val tail = ArrayDeque(base.entries)
@@ -143,7 +145,7 @@ class LogModel {
                             while (tail.size > TaskLog.WINDOW) tail.removeFirst()
                         }
                     }
-                    TaskLog.Window(tail.toList(), sequence)
+                    TaskLog.Window(tail.toList(), sequence, base.generation)
                 }
                 val result = withContext(Dispatchers.Default) { render(JSONArray(loaded.entries), emptyText) }
                 if (latest.second != search || latest.third != filter) return@collect
