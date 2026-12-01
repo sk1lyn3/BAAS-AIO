@@ -867,6 +867,37 @@
     ]
   },
   {
+    "title": "无限制决战",
+    "fields": [
+      {
+        "key": "final_restriction_rls_employ_formation_method",
+        "label": "编队方式",
+        "options": [
+          {"value": "default", "label": "使用当前编队"},
+          {"value": "copy_clear_unit", "label": "复制通关编队"}
+        ],
+        "min": null,
+        "max": null
+      },
+      {
+        "key": "final_restriction_rls_employ_formation_copy_clear_unit_max_unavailable_student_count",
+        "label": "允许缺少学生数",
+        "options": [],
+        "min": 0,
+        "max": 10,
+        "numeric": true
+      },
+      {
+        "key": "final_restriction_rls_employ_formation_copy_clear_unit_max_refresh_count",
+        "label": "最多刷新次数",
+        "options": [],
+        "min": 0,
+        "max": null,
+        "numeric": true
+      }
+    ]
+  },
+  {
     "title": "作战演习（联合火力）",
     "fields": [
       {
@@ -937,9 +968,19 @@
         "kind": "slots"
       }
     ]
+  },
+  {
+    "title": "好友清理",
+    "fields": [
+      {"key": "clear_friend_white_list", "label": "好友白名单", "kind": "list", "options": [], "min": null, "max": null},
+      {"key": "clear_friend_level_limit", "label": "等级不高于", "options": [], "min": -1, "max": null, "numeric": true},
+      {"key": "clear_friend_last_login_time_days", "label": "未登录天数不少于", "options": [], "min": -1, "max": null, "numeric": true},
+      {"key": "clear_friend_last_total_assault_rank_limit", "label": "总力战排名在此名次之后", "options": [], "min": -1, "max": null, "numeric": true}
+    ]
   }
 ],
 "hidden": [
+  "activity_resource_scan_enabled", "final_restriction_rls",
   "name", "_pass", "ap", "creditpoints", "pyroxene", "tactical_challenge_coin", "bounty_coin",
   "alreadyCreateTime", "last_refresh_config_time", "create_item_holding_quantity",
   "cafe_reward_interaction_shot_delay", "lesson_each_region_object_priority",
@@ -954,7 +995,6 @@
 ],
 "other": {
   "cafe_reward_interaction_shot_delay": {"label": "咖啡厅互动截图间隔"},
-  "clear_friend_white_list": {"label": "好友白名单", "kind": "list"},
   "lesson_each_region_object_priority": {"label": "各区域课程优先级"}
 },
 "tasks": {
@@ -967,6 +1007,7 @@
   "common_shop": {"group": "普通商店", "tag": "商店"},
   "tactical_challenge_shop": {"group": "战术挑战商店", "tag": "商店"},
   "total_assault": {"group": "总力战", "tag": "总力战"},
+  "final_restriction_rls": {"group": "无限制决战", "tag": "决战"},
   "joint_firing_drill": {"group": "作战演习（联合火力）", "tag": "演习"},
   "normal_task": {"group": "扫荡次数"},
   "hard_task": {"group": "扫荡次数"},
@@ -977,6 +1018,6 @@
   "group": {"tag": "社团"},
   "collect_reward": {"tag": "奖励"},
   "mail": {"tag": "邮箱"},
-  "friend": {"group": "其他参数"}
+  "friend": {"group": "好友清理"}
 }
 }

@@ -4,6 +4,30 @@
     "managed_wake_before_run"
   ],
   "entries": {
+    "final_restriction_rls_employ_formation_method": {
+      "title": "编队方式",
+      "summary": "使用当前编队，或复制其他玩家的通关编队。复制成功后会尝试使用第 1 组第 1 个预设编队。"
+    },
+    "final_restriction_rls_employ_formation_copy_clear_unit_max_unavailable_student_count": {
+      "title": "允许缺少学生数",
+      "summary": "复制通关编队时，最多允许缺少的学生数量。"
+    },
+    "final_restriction_rls_employ_formation_copy_clear_unit_max_refresh_count": {
+      "title": "最多刷新次数",
+      "summary": "复制通关编队时，最多查找多少轮。设为 0 时不查找编队。"
+    },
+    "clear_friend_level_limit": {
+      "title": "等级限制",
+      "summary": "清理等级不高于此值的好友；-1 表示关闭此条件。满足任一启用的条件就会清理，白名单除外。"
+    },
+    "clear_friend_last_login_time_days": {
+      "title": "未登录天数",
+      "summary": "清理未登录天数达到此值的好友；-1 表示关闭此条件。无法识别登录时间时跳过此条件。"
+    },
+    "clear_friend_last_total_assault_rank_limit": {
+      "title": "总力战排名限制",
+      "summary": "清理上次总力战排名在此名次之后的好友；-1 表示关闭此条件。无法识别排名时跳过此条件。"
+    },
     "managed_wake_before_run": {
       "title": "托管前唤醒解锁",
       "summary": "开启后，托管执行任务前会按需唤醒设备并解除无密码锁屏；若原先处于息屏状态，唤醒后会关闭物理显示，保持任务运行。"
