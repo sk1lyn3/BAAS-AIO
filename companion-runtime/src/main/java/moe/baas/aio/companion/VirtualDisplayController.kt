@@ -29,8 +29,17 @@ class VirtualDisplayController {
         val surface = NativeCaptureBridge.setup(width, height)
             ?: error("Native capture setup failed")
         try {
-            virtualDisplay = SystemAccess.displayManager().createVirtualDisplay(
-                "baas-aio", width, height, dpi, surface, buildFlags())
+            val manager = SystemAccess.displayManager()
+            val flags = buildFlags()
+            virtualDisplay = try {
+                manager.createVirtualDisplay("baas-aio", width, height, dpi, surface, flags)
+            } catch (error: SecurityException) {
+                // Older shell builds may lack ADD_TRUSTED_DISPLAY; retain their existing path.
+                if (Build.VERSION.SDK_INT !in 30..32) throw error
+                Log.w("BaasRuntime", "Trusted virtual display denied; retrying without TRUSTED", error)
+                manager.createVirtualDisplay("baas-aio", width, height, dpi, surface,
+                    flags and (1 shl 10).inv())
+            }
         } finally {
             surface.release()
         }
@@ -79,9 +88,12 @@ class VirtualDisplayController {
         var flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
             DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
             (1 shl 6) or (1 shl 8) // SUPPORTS_TOUCH, DESTROY_CONTENT_ON_REMOVAL
+        if (Build.VERSION.SDK_INT >= 30) {
+            flags = flags or (1 shl 10) // TRUSTED; unavailable on Android 10.
+        }
         if (Build.VERSION.SDK_INT >= 33) {
-            flags = flags or (1 shl 10) or (1 shl 11) or (1 shl 12) or (1 shl 13)
-            // TRUSTED, OWN_DISPLAY_GROUP, ALWAYS_UNLOCKED, TOUCH_FEEDBACK_DISABLED
+            flags = flags or (1 shl 11) or (1 shl 12) or (1 shl 13)
+            // OWN_DISPLAY_GROUP, ALWAYS_UNLOCKED, TOUCH_FEEDBACK_DISABLED
         }
         if (Build.VERSION.SDK_INT >= 34) {
             flags = flags or (1 shl 14) or (1 shl 16) // OWN_FOCUS, STEAL_TOP_FOCUS_DISABLED
