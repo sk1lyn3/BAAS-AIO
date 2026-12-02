@@ -3,6 +3,9 @@ package moe.baas.aio
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,9 +58,13 @@ class ConfigPage(activity: Activity, intent: Intent, close: () -> Unit) : PanePa
                 BButton(getString(R.string.action_back), flat = true) { leave() }
             }
             BText(profileName, 12f, Ui.Muted, Modifier.fillMaxWidth().item())
-            panel.Content(Modifier.weight(1f).fillMaxWidth().fadingScrollbar(scroll).verticalScroll(scroll), focusGroup) { y ->
-                focusGroup = null
-                scope.launch { scroll.scrollTo(y) }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                panel.Content(Modifier.fillMaxSize().fadingScrollbar(scroll).verticalScroll(scroll)
+                    .padding(bottom = if (panel.dirty) 88.dp else 0.dp), focusGroup) { y ->
+                    focusGroup = null
+                    scope.launch { scroll.scrollTo(y) }
+                }
+                panel.FloatingDirtyBar(Modifier.align(Alignment.BottomCenter).padding(8.dp))
             }
         }
     }

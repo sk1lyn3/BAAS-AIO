@@ -61,7 +61,9 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
     private fun row() = UiTheme.row(context, Gravity.CENTER_VERTICAL)
     private fun text(value: String, size: Float = 13f) = UiTheme.text(context, value, size)
     val valid get() = numberTexts.all { (key, text) -> numberRules[key]?.valid(text) != false }
-    val dirty get() = changes().length() > 0 || !valid
+    // The draft is a JSONObject: count/dirty observers need the stamp as well as its value.
+    val changeCount: Int get() { stamp; return changes().length() }
+    val dirty get() = changeCount > 0 || !valid
     private fun redraw() {
         numberTexts.clear(); renders++; stamp++
         changed()
@@ -127,12 +129,34 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
         Fields((0 until groupFields.length()).map { groupFields.getJSONObject(it) }, extras)
     }
 
+    /** Returns visible fields in [group] matching [query] (or all fields if group title matches). */
+    fun matchingFields(group: Int, query: String): List<JSONObject> {
+        val obj = catalog.groups.getJSONObject(group)
+        val groupFields = obj.getJSONArray("fields")
+        val all = (0 until groupFields.length()).map { groupFields.getJSONObject(it) }
+        val q = query.trim()
+        if (q.isEmpty() || obj.getString("title").contains(q, ignoreCase = true)) return all
+        return all.filter { field ->
+            val key = field.getString("key")
+            shown(key) && (field.getString("label").contains(q, ignoreCase = true) || key.contains(q, ignoreCase = true))
+        }
+    }
+
+    fun matchingOtherFields(query: String): List<JSONObject> {
+        val q = query.trim()
+        if (q.isEmpty() || ConfigCatalog.OTHER.contains(q, ignoreCase = true)) return catalog.otherFields
+        return catalog.otherFields.filter { field ->
+            val key = field.getString("key")
+            field.getString("label").contains(q, ignoreCase = true) || key.contains(q, ignoreCase = true)
+        }
+    }
+
     /** 其他参数: core settings outside the catalog groups. */
     @Composable
     fun OtherFields() = Fields(catalog.otherFields, emptyMap())
 
     @Composable
-    private fun Fields(fields: List<JSONObject>, extras: Map<String, @Composable () -> Unit>) {
+    fun Fields(fields: List<JSONObject>, extras: Map<String, @Composable () -> Unit>) {
         renders // re-render trigger
         stamp
         key(renders) {

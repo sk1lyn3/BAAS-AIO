@@ -350,4 +350,8 @@
     <string name="notification_test_task">测试任务</string>
     <string name="notification_channel_workflow">任务运行</string>
     <string name="notification_channel_errors">任务失败</string>
+    <string name="settings_search_hint">搜索配置项或分组…</string>
+    <string name="settings_search_empty">没有找到匹配的配置项</string>
+    <string name="settings_unsaved_changes">有 %1$d 项未保存修改</string>
+    <string name="settings_unsaved_invalid">存在无效数值，请检查后再保存</string>
 </resources>

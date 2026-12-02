@@ -639,7 +639,8 @@ class HomeActivity : PreviewActivity() {
                                             val scroll = scrollOf(tab)
                                             Column(Modifier.fillMaxSize()
                                                 .then(if (tab == HomeTab.SCHEDULE) Modifier.onGloballyPositioned { if (selected) viewport = it } else Modifier)
-                                                .fadingScrollbar(scroll).verticalScroll(scroll).padding(top = 4.dp, bottom = 10.dp)) {
+                                                .fadingScrollbar(scroll).verticalScroll(scroll).padding(top = 4.dp,
+                                                    bottom = if (tab == HomeTab.SETTINGS && settingsPanels[selectedProfile?.id]?.dirty == true) 88.dp else 10.dp)) {
                                                 when (tab) {
                                                     HomeTab.HOME -> HomePage()
                                                     HomeTab.MANAGED -> ManagedPage()
@@ -649,6 +650,8 @@ class HomeActivity : PreviewActivity() {
                                                 }
                                             }
                                         }
+                                        if (tab == HomeTab.SETTINGS) settingsPanels[selectedProfile?.id]?.FloatingDirtyBar(
+                                            Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 8.dp))
                                     }
                                 }
                             }
@@ -1145,6 +1148,7 @@ class HomeActivity : PreviewActivity() {
         val selected = selectedProfile ?: return
         val panel = settingsPanels[selected.id] ?: return
         panel.Content(Modifier.fillMaxWidth().homeItem())
+        if (panel.searching) return
         SettingsCard(getString(R.string.profile_management), Modifier.homeItem()) { safely { startActivity(Intent(this, ProfileActivity::class.java)) } }
         // 外观: follow system / light / dark, applied live with a cross-fade (Appearance.switch).
         BCard(Modifier.homeItem()) {
