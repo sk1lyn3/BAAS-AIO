@@ -489,15 +489,11 @@ class HomeActivity : PreviewActivity() {
     }
 
     @Composable
-    private fun Takeover(landscape: Boolean) {
-        val h = if (landscape) 32.dp else 34.dp
-        // Debug rows keep the capture button's 48dp height so showing or hiding it never moves the layout.
-        if (BuildConfig.DEBUG) Spacer(Modifier.height(48.dp))
-        captureEnabled?.let { CaptureButton(h, it, Modifier.padding(start = 6.dp)) { captureFrame() } }
-        if (takeoverVisible) BButton(takeoverText, Modifier.padding(start = 6.dp).height(h), flat = true, enabled = takeoverEnabled, disabledText = Ui.Blue,
-            minHeight = h, minWidth = 0.dp, radius = 17.dp, padding = PaddingValues(horizontal = 12.dp)) { onTakeover() }
-        BButton(getString(R.string.preview_panel_off), Modifier.padding(start = 6.dp).height(h), flat = true, minHeight = h, minWidth = 0.dp, radius = 17.dp,
-            padding = PaddingValues(horizontal = 12.dp), description = getString(R.string.preview_panel_off)) { closePhysicalDisplay() }
+    private fun PreviewAction(icon: androidx.compose.ui.graphics.painter.Painter, label: String,
+                              enabled: Boolean, onClick: () -> Unit) {
+        BButton("", Modifier.size(36.dp), flat = true,
+            enabled = enabled, disabledAlpha = .45f, minHeight = 36.dp, minWidth = 0.dp,
+            padding = NoPadding, radius = 18.dp, icon = icon, description = label, onClick = onClick)
     }
 
     @Composable
@@ -507,7 +503,7 @@ class HomeActivity : PreviewActivity() {
         Column(modifier) {
             Row(Modifier.fillMaxWidth().homeItem(), verticalAlignment = Alignment.CenterVertically) {
                 if (!landscape) HaloBrand(Modifier.padding(start = 2.dp, end = 8.dp))
-                Box(if (landscape) Modifier.width(144.dp) else Modifier.weight(1f).padding(end = 6.dp)) {
+                Box(Modifier.weight(1f).padding(end = 6.dp)) {
                     var width by remember { mutableIntStateOf(0) }
                     BButton("${selected.name} ▾", Modifier.fillMaxWidth().height(32.dp).onGloballyPositioned { width = it.size.width },
                         flat = true, minHeight = 32.dp, start = true, radius = 16.dp, padding = PaddingValues(horizontal = 14.dp),
@@ -516,10 +512,6 @@ class HomeActivity : PreviewActivity() {
                 }
                 BButton(getString(R.string.profile_manage), Modifier.size(48.dp, 32.dp), flat = true, minHeight = 32.dp, minWidth = 0.dp, padding = NoPadding, radius = 16.dp) {
                     safely { startActivity(Intent(this@HomeActivity, ProfileActivity::class.java)) }
-                }
-                if (landscape) {
-                    Spacer(Modifier.weight(1f))
-                    Takeover(true)
                 }
             }
             val gameShown = previewAvailable && previewGameRunning
@@ -545,20 +537,27 @@ class HomeActivity : PreviewActivity() {
                 if (landscape) androidx.compose.material3.Text(statusText, Modifier.padding(8.dp).background(Color(0x99060B14), RoundedCornerShape(12.dp))
                     .padding(horizontal = 10.dp, vertical = 4.dp), style = textStyle(11f, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (!landscape) Row(Modifier.fillMaxWidth().homeItem(), verticalAlignment = Alignment.CenterVertically) {
-                BText(statusText, 11f, Ui.Muted, Modifier.weight(1f).homeItem().clickable(remember { MutableInteractionSource() }, null) { requestShizukuAccess() },
-                    padding = PaddingValues(4.dp))
-                Takeover(false)
-            }
-            Row(Modifier.fillMaxWidth().homeItem(), verticalAlignment = Alignment.CenterVertically) {
-                BButton(getString(R.string.preview_expand), Modifier.weight(1f).homeItem(), enabled = previewAvailable, disabledAlpha = .45f) {
+            val buttonHeight = if (landscape) 32.dp else 34.dp
+            Row(Modifier.fillMaxWidth().homeItem().padding(start = if (landscape) 8.dp else 0.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                PreviewAction(painterResource(R.drawable.ic_fullscreen), getString(R.string.preview_expand), previewAvailable) {
                     safely { startActivity(Intent(this@HomeActivity, PreviewActivity::class.java)) }
                 }
-                BButton(getString(R.string.preview_start_game), Modifier.weight(1f).homeItem(), enabled = !previewGameRunning && !active && !ManagedMode.enabled && selected.runnable, disabledAlpha = .45f) {
+                PreviewAction(painterResource(R.drawable.ic_play), getString(R.string.preview_start_game),
+                    !previewGameRunning && !active && !ManagedMode.enabled && selected.runnable) {
                     val profile = store.selected()
                     safely { launchPreviewGame(profile.gamePackage) }
                 }
-                BButton(getString(R.string.preview_close_game), Modifier.weight(1f).homeItem(), enabled = !active && previewAvailable, disabledAlpha = .45f) { safely { closePreviewGame() } }
+                PreviewAction(painterResource(R.drawable.ic_power), getString(R.string.preview_close_game),
+                    !active && previewAvailable) { safely { closePreviewGame() } }
+                captureEnabled?.let { CaptureButton(34.dp, it, Modifier.size(34.dp)) { captureFrame() } }
+                Spacer(Modifier.weight(1f))
+                if (takeoverVisible) BButton(takeoverText, Modifier.height(buttonHeight), flat = true,
+                    enabled = takeoverEnabled, disabledText = Ui.Blue, minHeight = buttonHeight,
+                    minWidth = 0.dp, radius = 17.dp, padding = PaddingValues(horizontal = 8.dp)) { onTakeover() }
+                BButton(getString(R.string.preview_panel_off), Modifier.height(buttonHeight), flat = true,
+                    minHeight = buttonHeight, minWidth = 0.dp, radius = 17.dp,
+                    padding = PaddingValues(horizontal = 8.dp), description = getString(R.string.preview_panel_off)) { closePhysicalDisplay() }
             }
         }
     }
@@ -572,10 +571,12 @@ class HomeActivity : PreviewActivity() {
             Column(Modifier.width(width).softShadow(12.dp, shape, 0.2f).background(Ui.Card, shape).border(1.dp, Ui.Border, shape).clip(shape).padding(4.dp)) {
                 list.forEach { profile ->
                     val on = profile.id == selected.id
-                    Box(Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp).background(if (on) Ui.Pale else Color.Transparent, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp))
+                    Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp).background(if (on) Ui.Pale else Color.Transparent, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp))
                         .clickable { choosingProfile = false; safely { store.select(profile.id); renderPage() } }
-                        .padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
-                        BText(profile.name, 12f, if (on) Ui.Blue else Ui.Navy, padding = NoPadding, maxLines = 1)
+                        .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BText(profile.name, 12f, if (on) Ui.Blue else Ui.Navy, Modifier.weight(1f), padding = NoPadding, maxLines = 1)
+                        Spacer(Modifier.width(6.dp))
+                        ServerBadge(profile.server)
                     }
                 }
             }

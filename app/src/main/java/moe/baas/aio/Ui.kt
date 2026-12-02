@@ -231,13 +231,28 @@ fun BButton(
             val color = if (enabled) textColor else disabledText ?: Ui.Muted
             if (icon != null) {
                 Image(icon, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(color))
-                Spacer(Modifier.width(5.dp))
+                if (label.isNotEmpty()) Spacer(Modifier.width(5.dp))
             }
-            androidx.compose.material3.Text(label, if (icon != null) Modifier.weight(1f) else Modifier,
+            if (label.isNotEmpty()) androidx.compose.material3.Text(label, if (icon != null) Modifier.weight(1f) else Modifier,
                 style = textStyle(textSize, color, if (gradient || bold) FontWeight.Bold else FontWeight.Medium).copy(letterSpacing = 0.3.sp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = if (start) TextAlign.Start else TextAlign.Center)
         }
     }
+}
+
+/** Compact region label for profile lists, using the same colors in both app variants. */
+@Composable
+fun ServerBadge(server: String) {
+    val base = when (server) {
+        "官服" -> Color(0xFF087AB5)
+        "B服" -> Color(0xFFBD3E6C)
+        "日服" -> Color(0xFFBD3A54)
+        "国际服" -> Color(0xFF6E4AC2)
+        else -> Ui.Muted
+    }
+    val color = if (Ui.night) androidx.compose.ui.graphics.lerp(base, Color.White, .4f) else base
+    BText(server, 10f, color, Modifier.background(color.copy(alpha = if (Ui.night) .16f else .10f), RoundedCornerShape(6.dp)),
+        weight = FontWeight.SemiBold, padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), maxLines = 1)
 }
 
 /** Glassy card: surface, 16dp corners, hairline highlight border and a soft blue shadow. */
