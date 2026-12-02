@@ -75,6 +75,8 @@
     <string name="schedule_invalid_priority">请输入有效执行顺序</string>
     <string name="schedule_invalid_interval">请输入有效执行间隔</string>
     <string name="input_invalid_number">请输入有效数字</string>
+    <string name="schedule_section_basic">基本调度</string>
+    <string name="schedule_section_dependencies">任务依赖</string>
     <string name="schedule_priority">执行顺序</string>
     <string name="schedule_interval_seconds">执行间隔（秒）</string>
     <string name="schedule_interval">执行间隔</string>

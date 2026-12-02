@@ -6,7 +6,11 @@ import android.app.TimePickerDialog
 import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +24,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
@@ -51,8 +57,6 @@ class SchedulePage(activity: Activity, intent: Intent, close: () -> Unit) : Pane
     private var priority by mutableStateOf("")
     private var interval by mutableStateOf("")
     private var version by mutableIntStateOf(0)
-    private fun button(label: String, modifier: Modifier, primary: Boolean = false, action: () -> Unit) =
-        @Composable { BButton(label, modifier, primary = primary) { safely(action) } }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         try {
@@ -122,53 +126,161 @@ class SchedulePage(activity: Activity, intent: Intent, close: () -> Unit) : Pane
 
     @Composable
     private fun Fields() {
-        // Fields() has no parameters, so Compose skips it when only Content() is invalidated. The draft is a plain
-        // JSONObject (not snapshot state); read the render counter HERE so every render() re-runs these rows.
+        // JSON draft mutations need this read here so edited times and deleted rows echo immediately.
         version
-        val full = Modifier.fillMaxWidth().item()
-        BText(getString(R.string.schedule_priority), modifier = full)
-        NumberField(priority, { priority = it }, getString(R.string.schedule_priority), decimal, full)
-        BText(getString(R.string.schedule_interval_seconds), modifier = full)
-        Row(full, verticalAlignment = Alignment.CenterVertically) {
-            NumberField(interval, { interval = it }, getString(R.string.schedule_interval), decimal, Modifier.weight(2f).item())
-            button(getString(R.string.schedule_common_intervals), Modifier.weight(1f).item().height(36.dp)) {
-                val labels = arrayOf(getString(R.string.schedule_half_hour), getString(R.string.schedule_hourly), getString(R.string.schedule_daily), getString(R.string.schedule_once))
-                val seconds = intArrayOf(1800, 3600, 86400, -1)
-                UiTheme.dialog(this@SchedulePage).setTitle(getString(R.string.schedule_interval))
-                    .setItems(labels) { _, i -> interval = seconds[i].toString() }.show()
-            }()
+        BText(getString(R.string.schedule_section_basic), 12f, Ui.Muted, Modifier.fillMaxWidth().item())
+        BCard(Modifier.item(), padding = PaddingValues(14.dp, 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                BText(getString(R.string.schedule_priority), 13f, weight = FontWeight.Medium, modifier = Modifier.weight(1f), padding = NoPadding)
+                NumberField(priority, { priority = it }, getString(R.string.schedule_priority), decimal, Modifier.width(136.dp))
+            }
+            Spacer(Modifier.height(10.dp))
+            Divider()
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                BText(getString(R.string.schedule_interval_seconds), 13f, weight = FontWeight.Medium, modifier = Modifier.weight(1f), padding = NoPadding)
+                NumberField(interval, { interval = it }, getString(R.string.schedule_interval), decimal, Modifier.width(136.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val presets = listOf(
+                    getString(R.string.schedule_half_hour) to "1800",
+                    getString(R.string.schedule_hourly) to "3600",
+                    getString(R.string.schedule_daily) to "86400",
+                    getString(R.string.schedule_once) to "-1",
+                )
+                presets.forEach { (label, secs) ->
+                    val active = interval.toDoubleOrNull() == secs.toDouble()
+                    BButton(
+                        label,
+                        Modifier.weight(1f),
+                        flat = true,
+                        minHeight = 32.dp,
+                        minWidth = 0.dp,
+                        textSize = 10.5f,
+                        fill = if (active) Ui.Pale else Ui.BgBottom,
+                        textColor = if (active) Ui.Blue else Ui.Muted,
+                        padding = PaddingValues(horizontal = 4.dp),
+                    ) { interval = secs }
+                }
+            }
         }
-        BText(getString(R.string.schedule_next_beijing), modifier = full)
-        Row(full, verticalAlignment = Alignment.Top) {
-            val tick = draft.getDouble("next_tick")
-            button(if (tick <= 0) getString(R.string.schedule_immediate) else SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).apply { timeZone = beijing }.format(Date((tick * 1000).toLong())),
-                Modifier.weight(2f).item()) { capture(); chooseDate() }()
-            button(getString(R.string.schedule_immediate), Modifier.weight(1f).item()) { capture(); draft.put("next_tick", System.currentTimeMillis() / 1000.0); render() }()
+
+        BText(getString(R.string.schedule_next_beijing), 12f, Ui.Muted, Modifier.fillMaxWidth().item())
+        BCard(Modifier.item(), padding = PaddingValues(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val tick = draft.getDouble("next_tick")
+                BButton(
+                    if (tick <= 0) getString(R.string.schedule_immediate)
+                    else SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).apply { timeZone = beijing }.format(Date((tick * 1000).toLong())),
+                    Modifier.weight(2f),
+                    flat = true,
+                    minHeight = 38.dp,
+                    fill = Ui.BgBottom,
+                ) { safely { capture(); chooseDate() } }
+                BButton(
+                    getString(R.string.schedule_immediate),
+                    Modifier.weight(1f),
+                    flat = true,
+                    minHeight = 38.dp,
+                    fill = Ui.Pale,
+                    textColor = Ui.Blue,
+                    bold = true,
+                ) { safely { capture(); draft.put("next_tick", System.currentTimeMillis() / 1000.0); render() } }
+            }
         }
-        BText(getString(R.string.schedule_reset_beijing), modifier = full)
-        val reset = draft.getJSONArray("daily_reset")
-        for (i in 0 until reset.length()) Row(full, verticalAlignment = Alignment.Top) {
-            val at = shiftHour(reset.getJSONArray(i), 8)
-            button(clock(at), Modifier.weight(2f).item()) { capture(); chooseClock(at) { time -> reset.put(i, shiftHour(time, -8)); render() } }()
-            button(getString(R.string.action_delete), Modifier.weight(1f).item()) { capture(); reset.remove(i); render() }()
+
+        BText(getString(R.string.schedule_reset_beijing), 12f, Ui.Muted, Modifier.fillMaxWidth().item())
+        BCard(Modifier.item(), padding = PaddingValues(12.dp)) {
+            val reset = draft.getJSONArray("daily_reset")
+            for (i in 0 until reset.length()) {
+                val at = shiftHour(reset.getJSONArray(i), 8)
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BButton(clock(at), Modifier.weight(2f), flat = true, minHeight = 36.dp, fill = Ui.BgBottom) {
+                        safely { capture(); chooseClock(at) { time -> reset.put(i, shiftHour(time, -8)); render() } }
+                    }
+                    BButton(
+                        getString(R.string.action_delete),
+                        Modifier.weight(1f),
+                        flat = true,
+                        minHeight = 36.dp,
+                        fill = Ui.Danger.copy(alpha = .10f),
+                        textColor = Ui.Danger,
+                    ) { safely { capture(); reset.remove(i); render() } }
+                }
+            }
+            BButton(
+                getString(R.string.schedule_add_reset),
+                Modifier.fillMaxWidth(),
+                flat = true,
+                minHeight = 36.dp,
+                fill = Ui.Pale,
+                textColor = Ui.Blue,
+                icon = rememberVectorPainter(UiIcons.Add),
+            ) { safely { capture(); chooseClock(JSONArray().put(4).put(0).put(0)) { at -> reset.put(shiftHour(at, -8)); render() } } }
         }
-        button(getString(R.string.schedule_add_reset), full) { capture(); chooseClock(JSONArray().put(4).put(0).put(0)) { at -> reset.put(shiftHour(at, -8)); render() } }()
-        BText(getString(R.string.schedule_disabled_local), modifier = full)
-        val disabled = draft.getJSONArray("disabled_time_range")
-        for (i in 0 until disabled.length()) Row(full, verticalAlignment = Alignment.Top) {
-            val range = disabled.getJSONArray(i)
-            button("${clock(range.getJSONArray(0))}—${clock(range.getJSONArray(1))}", Modifier.weight(2f).item()) {
-                capture(); chooseClock(range.getJSONArray(0)) { start -> chooseClock(range.getJSONArray(1)) { end -> disabled.put(i, JSONArray().put(start).put(end)); render() } }
-            }()
-            button(getString(R.string.action_delete), Modifier.weight(1f).item()) { capture(); disabled.remove(i); render() }()
+
+        BText(getString(R.string.schedule_disabled_local), 12f, Ui.Muted, Modifier.fillMaxWidth().item())
+        BCard(Modifier.item(), padding = PaddingValues(12.dp)) {
+            val disabled = draft.getJSONArray("disabled_time_range")
+            for (i in 0 until disabled.length()) {
+                val range = disabled.getJSONArray(i)
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BButton("${clock(range.getJSONArray(0))} — ${clock(range.getJSONArray(1))}", Modifier.weight(2f), flat = true, minHeight = 36.dp, fill = Ui.BgBottom) {
+                        safely {
+                            capture()
+                            chooseClock(range.getJSONArray(0)) { start ->
+                                chooseClock(range.getJSONArray(1)) { end -> disabled.put(i, JSONArray().put(start).put(end)); render() }
+                            }
+                        }
+                    }
+                    BButton(
+                        getString(R.string.action_delete),
+                        Modifier.weight(1f),
+                        flat = true,
+                        minHeight = 36.dp,
+                        fill = Ui.Danger.copy(alpha = .10f),
+                        textColor = Ui.Danger,
+                    ) { safely { capture(); disabled.remove(i); render() } }
+                }
+            }
+            BButton(
+                getString(R.string.schedule_add_disabled),
+                Modifier.fillMaxWidth(),
+                flat = true,
+                minHeight = 36.dp,
+                fill = Ui.Pale,
+                textColor = Ui.Blue,
+                icon = rememberVectorPainter(UiIcons.Add),
+            ) {
+                safely {
+                    capture()
+                    chooseClock(JSONArray().put(0).put(0).put(0)) { start ->
+                        chooseClock(JSONArray().put(1).put(0).put(0)) { end -> disabled.put(JSONArray().put(start).put(end)); render() }
+                    }
+                }
+            }
         }
-        button(getString(R.string.schedule_add_disabled), full) {
-            capture(); chooseClock(JSONArray().put(0).put(0).put(0)) { start -> chooseClock(JSONArray().put(1).put(0).put(0)) { end -> disabled.put(JSONArray().put(start).put(end)); render() } }
-        }()
-        for ((key, label) in listOf("pre_task" to getString(R.string.schedule_pre_tasks), "post_task" to getString(R.string.schedule_post_tasks))) {
-            button(getString(R.string.label_item_count, label, draft.getJSONArray(key).length()), full) { capture(); chooseTasks(key, label) }()
+
+        BText(getString(R.string.schedule_section_dependencies), 12f, Ui.Muted, Modifier.fillMaxWidth().item())
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((key, label) in listOf("pre_task" to getString(R.string.schedule_pre_tasks), "post_task" to getString(R.string.schedule_post_tasks))) {
+                SettingsCard(
+                    getString(R.string.label_item_count, label, draft.getJSONArray(key).length()),
+                    Modifier.item(),
+                ) { safely { capture(); chooseTasks(key, label) } }
+            }
         }
     }
+
     private fun save() {
         // Each tab saves its own file; switching tabs keeps both drafts intact.
         if (parameters != null && selectedTab == 0) parameters!!.save()
