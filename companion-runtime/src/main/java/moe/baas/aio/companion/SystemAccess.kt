@@ -10,6 +10,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
 import android.os.SystemClock
 import android.os.Process
+import android.util.Log
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyEvent
@@ -80,6 +81,7 @@ object SystemAccess {
 
     fun displayManager() = context().getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
 
+    @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
     fun launchOnDisplay(packageName: String?, activityName: String?, displayId: Int): Boolean {
         if (displayId == DISPLAY_NONE || packageName.isNullOrBlank()) return false
         try {
@@ -92,9 +94,26 @@ object SystemAccess {
                 .setComponent(component)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
             val options = ActivityOptions.makeBasic().apply { launchDisplayId = displayId }
-            context().startActivity(intent, options.toBundle())
+            // A Shizuku user service has no registered application thread. Start as shell directly.
+            val manager = Class.forName("android.app.ActivityManagerNative")
+                .getDeclaredMethod("getDefault").invoke(null)
+            val method = manager.javaClass.getMethod(
+                "startActivityAsUser", Class.forName("android.app.IApplicationThread"), String::class.java,
+                Intent::class.java, String::class.java, android.os.IBinder::class.java, String::class.java,
+                Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+                Class.forName("android.app.ProfilerInfo"), android.os.Bundle::class.java,
+                Int::class.javaPrimitiveType,
+            )
+            val result = method.invoke(manager, null, "com.android.shell", intent, null, null, null,
+                0, 0, null, options.toBundle(), -2) as Int
+            check(result >= 0) { "ActivityManager rejected launch: result=$result" }
+            Log.i("BaasRuntime", "Binder launch succeeded: target=$component display=$displayId result=$result")
             true
-        } catch (_: Throwable) { startViaAm(component.flattenToString(), displayId) }
+        } catch (error: Throwable) {
+            val cause = (error as? InvocationTargetException)?.targetException ?: error
+            Log.w("BaasRuntime", "Binder launch failed: target=$component display=$displayId; falling back to am", cause)
+            startViaAm(component.flattenToString(), displayId)
+        }
     }
 
     private fun resolveComponent(packageName: String, activityName: String?): ComponentName? {
@@ -122,11 +141,10 @@ object SystemAccess {
     }
 
     private fun startViaAm(target: String, displayId: Int): Boolean = try {
-        val args = if (target.contains('/')) {
-            listOf("am", "start", "--display", displayId.toString(), "-n", target)
+        val args = listOf("am", "start", "--display", displayId.toString(), "-f", "0x10800000") + if (target.contains('/')) {
+            listOf("-n", target)
         } else {
-            listOf("am", "start", "--display", displayId.toString(),
-                "-a", Intent.ACTION_MAIN, "-c", Intent.CATEGORY_LAUNCHER, "-p", target)
+            listOf("-a", Intent.ACTION_MAIN, "-c", Intent.CATEGORY_LAUNCHER, "-p", target)
         }
         val process = ProcessBuilder(args).redirectErrorStream(true).start()
         if (!process.waitFor(5, TimeUnit.SECONDS)) {
