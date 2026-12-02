@@ -252,7 +252,7 @@ fun ServerBadge(server: String) {
         "官服" -> Color(0xFF087AB5)
         "B服" -> Color(0xFFBD3E6C)
         "日服" -> Color(0xFFBD3A54)
-        "国际服" -> Color(0xFF6E4AC2)
+        "国际服", "国际服青少年", "韩国ONE" -> Color(0xFF6E4AC2)
         else -> Ui.Muted
     }
     val color = if (Ui.night) androidx.compose.ui.graphics.lerp(base, Color.White, .4f) else base

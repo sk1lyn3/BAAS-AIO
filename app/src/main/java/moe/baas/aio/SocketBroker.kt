@@ -1,5 +1,7 @@
 package moe.baas.aio
 
+import moe.baas.aio.companion.GamePackages
+
 import android.annotation.SuppressLint
 
 import android.view.Surface
@@ -17,7 +19,7 @@ import java.io.File
 /** AIO owns its Companion runtime inside this Shizuku root/ADB process. */
 class SocketBroker : ISocketBroker.Stub() {
     companion object {
-        const val SERVICE_VERSION = 57
+        const val SERVICE_VERSION = 59
         fun serviceArgs(context: android.content.Context) =
             rikka.shizuku.Shizuku.UserServiceArgs(android.content.ComponentName(context, SocketBroker::class.java))
                 .daemon(false).processNameSuffix("aio-broker").debuggable(BuildConfig.DEBUG)
@@ -87,12 +89,12 @@ class SocketBroker : ISocketBroker.Stub() {
         val reply = org.json.JSONObject(service.stateJson)
         val packageName = if (reply.optBoolean("alive"))
             runCatching { currentPreviewPackage(reply.optInt("displayId", -1)) }.getOrDefault("") else ""
-        return reply.put("gameRunning", packageName in listOf("com.YostarJP.BlueArchive", "com.nexon.bluearchive", "com.RoamingStar.BlueArchive", "com.RoamingStar.BlueArchive.bilibili")).toString()
+        return reply.put("gameRunning", packageName in GamePackages.all).toString()
     }
 
     @Synchronized override fun launchPreviewGame(packageName: String): String {
         if (BuildConfig.DEBUG) android.util.Log.d("BaasRuntime", "Launch preview game package=$packageName display=${service?.displayId}")
-        require(packageName in listOf("com.YostarJP.BlueArchive", "com.nexon.bluearchive", "com.RoamingStar.BlueArchive", "com.RoamingStar.BlueArchive.bilibili"))
+        require(packageName in GamePackages.all)
         val service = companion()
         if (!org.json.JSONObject(service.stateJson).getBoolean("alive")) {
             check(service.startVirtualDisplay(1280, 720, 240) >= 0) { "Cannot create game preview display" }
@@ -122,7 +124,7 @@ class SocketBroker : ISocketBroker.Stub() {
             .getDisplay(state.optInt("displayId", -1))
         state.put("systemDisplayPresent", systemDisplay != null).put("systemDisplayState", systemDisplay?.state)
         val gamePids = org.json.JSONObject()
-        for (name in listOf("com.YostarJP.BlueArchive", "com.nexon.bluearchive", "com.RoamingStar.BlueArchive", "com.RoamingStar.BlueArchive.bilibili")) {
+        for (name in GamePackages.all) {
             runCatching {
                 val process = ProcessBuilder("pidof", name).redirectErrorStream(true).start()
                 if (process.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)) {
@@ -155,7 +157,7 @@ class SocketBroker : ISocketBroker.Stub() {
     }
 
     override fun awaitGameInput(packageName: String) {
-        require(packageName in listOf("com.YostarJP.BlueArchive", "com.nexon.bluearchive", "com.RoamingStar.BlueArchive", "com.RoamingStar.BlueArchive.bilibili"))
+        require(packageName in GamePackages.all)
         val displayId = companion().displayId
         check(displayId >= 0) { "No virtual display for game input" }
         val deadline = android.os.SystemClock.elapsedRealtime() + 10_000
@@ -220,14 +222,14 @@ class SocketBroker : ISocketBroker.Stub() {
     }
 
     override fun gameOptions(packageName: String): String {
-        require(packageName == "com.nexon.bluearchive")
+        require(packageName in GamePackages.global)
         val options = File("/sdcard/Android/data/$packageName/files/DeviceOption")
         check(options.isFile) { "Global game language settings missing; launch the game and select its language first" }
         return options.readText()
     }
 
     override fun writeLocalizeConfig(packageName: String, content: String) {
-        require(packageName in listOf("com.RoamingStar.BlueArchive", "com.RoamingStar.BlueArchive.bilibili")) {
+        require(packageName in GamePackages.cn) {
             "Anti-censorship is only supported for CN and Bilibili"
         }
         require(content.toByteArray(Charsets.UTF_8).size in 1..4096 &&
@@ -247,7 +249,7 @@ class SocketBroker : ISocketBroker.Stub() {
 
     override fun stopGame(packageName: String) {
         if (BuildConfig.DEBUG) android.util.Log.d("BaasRuntime", "Force-stop game package=$packageName display=${service?.displayId}", Throwable("Lifecycle caller"))
-        require(packageName in listOf("com.YostarJP.BlueArchive", "com.nexon.bluearchive", "com.RoamingStar.BlueArchive", "com.RoamingStar.BlueArchive.bilibili"))
+        require(packageName in GamePackages.all)
         val manager = Class.forName("android.app.ActivityManager").getDeclaredMethod("getService").invoke(null)
         Class.forName("android.app.IActivityManager").getMethod("forceStopPackage", String::class.java, Int::class.javaPrimitiveType)
             .invoke(manager, packageName, 0)

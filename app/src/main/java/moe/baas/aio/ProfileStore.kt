@@ -67,14 +67,8 @@ class ProfileStore(private val context: Context) {
         }
     }
     data class Profile(val id: String, val name: String, val server: String, val path: File) {
-        val runnable get() = server in setOf("日服", "官服", "B服", "国际服")
-        val gamePackage get() = when (server) {
-            "官服" -> "com.RoamingStar.BlueArchive"
-            "B服" -> "com.RoamingStar.BlueArchive.bilibili"
-            "国际服" -> "com.nexon.bluearchive"
-            "日服" -> "com.YostarJP.BlueArchive"
-            else -> error("Unsupported Android game: $server")
-        }
+        val runnable get() = server in GameServer.androidPackages
+        val gamePackage get() = GameServer.androidPackages[server] ?: error("Unsupported Android game: $server")
         override fun toString() = "$name · $server"
     }
     private val root = File(context.filesDir, "profiles")
@@ -228,12 +222,12 @@ class ProfileStore(private val context: Context) {
     }
     fun newProfile(name: String, server: String): Profile {
         checkIdle(); require(name.trim().isNotEmpty() && name.length <= 80) { "请输入 1–80 字的配置名称" }
-        require(server in setOf("官服", "B服", "日服", "国际服")) { "请选择支持的区服" }
+        require(server in GameServer.androidPackages) { "请选择支持的区服" }
         val defaults = JSONObject(CoreData.read(context, "profile-defaults.json"))
         val config = defaults.getJSONObject("config").put("server", server)
         val events = defaults.getJSONArray("events")
         // Match BAAS's initial event defaults; later server changes keep the user's schedule.
-        if (server == "日服" || server == "国际服") for (i in 0 until events.length()) {
+        if (GameServer.mode(server) != "CN") for (i in 0 until events.length()) {
             val reset = events.getJSONObject(i).getJSONArray("daily_reset")
             for (j in 0 until reset.length()) {
                 val at = reset.getJSONArray(j)

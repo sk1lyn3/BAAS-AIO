@@ -166,7 +166,7 @@ class ProfilePage(activity: Activity, intent: Intent, close: () -> Unit) : PaneP
             check(!TaskRuntime.isActive) { getString(R.string.profile_stop_task_first) }
             val name = UiTheme.input(this).apply { hint = getString(R.string.profile_name); setSingleLine(true) }
             val form = UiTheme.inputPanel(this, name)
-            val servers = listOf("官服", "B服", "日服", "国际服")
+            val servers = GameServer.androidServers
             var serverIndex = 0
             // Grid: input and selector share the form's 16dp inset, the same 44dp height and the same 12dp text inset.
             val serverLabel = UiTheme.text(this, servers[serverIndex], 13f).apply {

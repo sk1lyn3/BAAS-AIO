@@ -17,6 +17,12 @@ class ConfigCatalog(catalogText: String, defaultsText: String, staticText: Strin
     val defaults: JSONObject = JSONObject(defaultsText).getJSONObject("config")
     val static = JSONObject(staticText)
     private val tasks = root.getJSONObject("tasks")
+    init {
+        // Client support belongs to this APK, even when the catalog comes from an older core.
+        fields().firstOrNull { it.getString("key") == "server" }?.put("options", JSONArray().apply {
+            GameServer.androidServers.forEach { server -> put(JSONObject().put("value", server).put("label", server)) }
+        })
+    }
     /** Section id of 其他参数, after the groups, 活动图 and 其他功能. */
     val otherSection get() = groups.length() + 2
     fun fields(): List<JSONObject> = (0 until groups.length()).flatMap { i ->

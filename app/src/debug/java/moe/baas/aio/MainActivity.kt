@@ -67,10 +67,10 @@ class MainActivity : Activity() {
             getString(R.string.debug_preview) to { if (!running && !binding) startActivity(Intent(this, PreviewActivity::class.java)) },
             getString(R.string.debug_launch_game) to {
                 if (!running && !binding && !TaskRuntime.isActive) {
-                    val packages = arrayOf("com.YostarJP.BlueArchive", "com.nexon.bluearchive", "com.RoamingStar.BlueArchive")
+                    val servers = GameServer.androidServers
                     UiTheme.dialog(this).setTitle(getString(R.string.debug_game_server))
-                        .setItems(arrayOf("JP", "Global", "CN")) { _, index ->
-                            startActivity(Intent(this, PreviewActivity::class.java).putExtra("gamePackage", packages[index]))
+                        .setItems(servers.toTypedArray()) { _, index ->
+                            startActivity(Intent(this, PreviewActivity::class.java).putExtra("gamePackage", GameServer.androidPackages.getValue(servers[index])))
                         }.show()
                 } else output.text = getString(R.string.debug_wait_probe_or_task)
             })

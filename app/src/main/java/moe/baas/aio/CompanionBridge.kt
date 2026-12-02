@@ -1,5 +1,7 @@
 package moe.baas.aio
 
+import moe.baas.aio.companion.GamePackages
+
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
@@ -70,7 +72,7 @@ class CompanionBridge(private val broker: ISocketBroker) : AutoCloseable {
         val reply = input.request(request).metadata
         if (request.optString("cmd") == "launch") {
             val packageName = request.optString("package")
-            if (packageName in listOf("com.YostarJP.BlueArchive", "com.nexon.bluearchive", "com.RoamingStar.BlueArchive", "com.RoamingStar.BlueArchive.bilibili")) {
+            if (packageName in GamePackages.all) {
                 val started = android.os.SystemClock.elapsedRealtime()
                 DebugTrace.log("Waiting for game input window: $packageName; " + debugState())
                 try { broker.awaitGameInput(packageName) }
