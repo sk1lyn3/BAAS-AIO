@@ -404,7 +404,7 @@ fun SettingsCard(title: String, modifier: Modifier = Modifier, subtitle: String?
                 BText(subtitle, 11f, Ui.Muted, padding = NoPadding)
             }
             Box(Modifier.size(26.dp).background(Ui.Pale, CircleShape), contentAlignment = Alignment.Center) {
-                BText("›", 18f, Ui.Blue, padding = NoPadding, align = TextAlign.Center)
+                Image(painterResource(R.drawable.ic_chevron), null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(Ui.Blue))
             }
         }
     }

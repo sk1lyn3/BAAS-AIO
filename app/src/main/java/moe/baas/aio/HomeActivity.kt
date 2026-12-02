@@ -191,8 +191,7 @@ class HomeActivity : PreviewActivity() {
         }
     }
     override fun onShizukuState(state: ShizukuAccess.State) {
-        shizuku = state
-        if (coreReady && page == HomeTab.SETTINGS && ::secondaryPages.isInitialized) renderPage()
+        shizuku = state // Compose updates the access card without resetting the page scroll.
     }
     override fun onPreviewGameState(running: Boolean) { previewGameRunning = running }
     override fun onPreviewState(available: Boolean) {
@@ -1218,8 +1217,9 @@ class HomeActivity : PreviewActivity() {
         if (coreReady && ::secondaryPages.isInitialized) secondaryPages.resume()
         if (coreReady && ::secondaryPages.isInitialized) {
             settingsPanels.keys.retainAll(store.list().map { it.id }.toSet())
-            settingsPanels[store.selected().id]?.reloadIfClean()
-            renderPage()
+            val selected = store.selected()
+            settingsPanels[selected.id]?.reloadIfClean()
+            renderPage(keepScroll = selectedProfile?.id == selected.id)
         }
         refreshPreviewState() // the game may have been closed externally while we were away
         scheduleHandler.removeCallbacks(pollSchedule); scheduleHandler.postDelayed(pollSchedule, 2000)
