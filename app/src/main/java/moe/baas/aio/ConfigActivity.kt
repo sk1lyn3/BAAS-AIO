@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
@@ -16,7 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.launch
 
 /** Configuration management reuses the same collapsible sections as Home settings. */
@@ -53,11 +51,7 @@ class ConfigPage(activity: Activity, intent: Intent, close: () -> Unit) : PanePa
         val scroll = rememberScrollState()
         val scope = rememberCoroutineScope()
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().item(), verticalAlignment = Alignment.CenterVertically) {
-                BText(getString(R.string.config_title), 22f, weight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-                BButton(getString(R.string.action_back), flat = true) { leave() }
-            }
-            BText(profileName, 12f, Ui.Muted, Modifier.fillMaxWidth().item())
+            PageHeader(getString(R.string.config_title), ::leave, Modifier.item(), subtitle = profileName)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 panel.Content(Modifier.fillMaxSize().fadingScrollbar(scroll).verticalScroll(scroll)
                     .padding(bottom = if (panel.dirty) 88.dp else 0.dp), focusGroup) { y ->

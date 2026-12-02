@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +53,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -233,7 +238,7 @@ fun BButton(
                 Image(icon, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(color))
                 if (label.isNotEmpty()) Spacer(Modifier.width(5.dp))
             }
-            if (label.isNotEmpty()) androidx.compose.material3.Text(label, if (icon != null) Modifier.weight(1f) else Modifier,
+            if (label.isNotEmpty()) androidx.compose.material3.Text(label, if (icon != null && start) Modifier.weight(1f) else Modifier,
                 style = textStyle(textSize, color, if (gradient || bold) FontWeight.Bold else FontWeight.Medium).copy(letterSpacing = 0.3.sp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = if (start) TextAlign.Start else TextAlign.Center)
         }
@@ -253,6 +258,23 @@ fun ServerBadge(server: String) {
     val color = if (Ui.night) androidx.compose.ui.graphics.lerp(base, Color.White, .4f) else base
     BText(server, 10f, color, Modifier.background(color.copy(alpha = if (Ui.night) .16f else .10f), RoundedCornerShape(6.dp)),
         weight = FontWeight.SemiBold, padding = PaddingValues(horizontal = 6.dp, vertical = 2.dp), maxLines = 1)
+}
+
+/** Shared secondary-page navigation, also used inside the landscape pane. */
+@Composable
+fun PageHeader(title: String, onBack: () -> Unit, modifier: Modifier = Modifier, subtitle: String? = null,
+               actions: @Composable RowScope.() -> Unit = {}) {
+    Row(modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        BButton("", Modifier.size(36.dp), flat = true, minHeight = 36.dp, minWidth = 0.dp,
+            padding = NoPadding, radius = 18.dp, icon = rememberVectorPainter(Icons.Rounded.ArrowBack),
+            description = stringResource(R.string.action_back), onClick = onBack)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            BText(title, 19f, weight = FontWeight.ExtraBold, padding = NoPadding, maxLines = 1)
+            if (!subtitle.isNullOrBlank()) BText(subtitle, 11.5f, Ui.Muted, padding = NoPadding, maxLines = 1)
+        }
+        actions()
+    }
 }
 
 /** Glassy card: surface, 16dp corners, hairline highlight border and a soft blue shadow. */

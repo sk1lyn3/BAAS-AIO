@@ -5,6 +5,25 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.widget.LinearLayout
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,38 +71,55 @@ class ProfilePage(activity: Activity, intent: Intent, close: () -> Unit) : PaneP
         val profiles = remember(v) { store.list() }
         val active = LiveTask.snapshot.let { TaskRuntime.isActive }
         val sc = rememberScrollState()
-        Column(Modifier.fadingScrollbar(sc).verticalScroll(sc)) {
-            Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                Row(Modifier.fillMaxWidth().item(), verticalAlignment = Alignment.Top) {
-                    BText(getString(R.string.profile_title), 22f, weight = FontWeight.ExtraBold, modifier = Modifier.weight(1f).item())
-                    BButton(getString(R.string.action_back), Modifier.weight(1f).item()) { safely { finish() } }
-                }
-                for (profile in profiles) {
-                    val chosen = profile.id == selected.id
-                    BButton("${if (chosen) "✓ " else ""}${profile.name} · ${profile.server}", Modifier.fillMaxWidth().item(), primary = chosen) {
-                        safely { store.select(profile.id); render() }
+        Column(Modifier.fillMaxSize().padding(12.dp)) {
+            PageHeader(getString(R.string.profile_title), { safely { finish() } }, Modifier.item()) {
+                BButton(getString(R.string.profile_new), primary = true, flat = true, minHeight = 34.dp,
+                    icon = rememberVectorPainter(UiIcons.Add),
+                    enabled = !active, padding = PaddingValues(horizontal = 12.dp)) { safely { newProfile() } }
+            }
+            Column(Modifier.weight(1f).fillMaxWidth().fadingScrollbar(sc).verticalScroll(sc)) {
+                Caption(getString(R.string.profile_list_title), Modifier.item())
+                Column(Modifier.fillMaxWidth().item(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (profile in profiles) {
+                        val chosen = profile.id == selected.id
+                        val shape = RoundedCornerShape(14.dp)
+                        Row(Modifier.fillMaxWidth().background(if (chosen) Ui.Pale else Ui.Card, shape)
+                            .border(1.dp, if (chosen) Ui.Blue.copy(alpha = .55f) else Ui.Border, shape).clip(shape)
+                            .selectable(chosen, role = Role.RadioButton) { safely { store.select(profile.id); render() } }
+                            .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(20.dp).background(if (chosen) Ui.Blue else Ui.Card, CircleShape)
+                                .border(1.dp, if (chosen) Ui.Blue else Ui.Border, CircleShape), contentAlignment = Alignment.Center) {
+                                if (chosen) Icon(Icons.Rounded.Check, null, Modifier.size(13.dp), tint = Color.White)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                BText(profile.name, 14f, if (chosen) Ui.Blue else Ui.Navy, weight = FontWeight.SemiBold, padding = NoPadding, maxLines = 1)
+                                if (chosen) BText(getString(R.string.profile_current), 10.5f, Ui.Muted, padding = NoPadding)
+                            }
+                            ServerBadge(profile.server)
+                        }
                     }
                 }
-                BButton(getString(R.string.profile_new), Modifier.fillMaxWidth().item(), enabled = !active) { safely { newProfile() } }
-                BCard(Modifier.item()) {
-                    BText(selected.name, 16f, weight = FontWeight.Bold, modifier = Modifier.item())
-                    val on = !active
-                    Row(Modifier.fillMaxWidth().item()) {
-                        BButton(getString(R.string.tab_settings), Modifier.weight(1f).item()) {
+                Spacer(Modifier.height(8.dp))
+                Caption("${getString(R.string.profile_actions_title)} · ${selected.name}", Modifier.item())
+                val on = !active
+                BCard(Modifier.item(), padding = PaddingValues(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BButton(getString(R.string.tab_settings), Modifier.weight(1f), flat = true, minHeight = 38.dp,
+                            fill = Ui.Pale, textColor = Ui.Blue, bold = true, icon = rememberVectorPainter(UiIcons.Tune)) {
                             safely { startActivity(Intent(this@ProfilePage, ConfigActivity::class.java).putExtra("profileId", selected.id)) }
                         }
-                        BButton(getString(R.string.profile_rename), Modifier.weight(1f).item(), enabled = on, disabledAlpha = .45f) { safely { rename(selected) } }
-                        BButton(getString(R.string.action_copy), Modifier.weight(1f).item(), enabled = on, disabledAlpha = .45f) { safely { store.select(store.duplicate(selected.id).id); render() } }
+                        BButton(getString(R.string.profile_rename), Modifier.weight(1f), flat = true, minHeight = 38.dp, enabled = on, disabledAlpha = .45f,
+                            icon = rememberVectorPainter(UiIcons.Edit)) { safely { rename(selected) } }
                     }
-                    Row(Modifier.fillMaxWidth().item()) {
-                        BButton(getString(R.string.profile_export), Modifier.weight(1f).item(), enabled = on, disabledAlpha = .45f) {
-                            safely {
-                                check(!TaskRuntime.isActive) { getString(R.string.profile_stop_task_first) }; exporting = selected.id
-                                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
-                                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "${selected.name}.zip"), 202)
-                            }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BButton(getString(R.string.action_copy), Modifier.weight(1f), flat = true, minHeight = 38.dp, enabled = on, disabledAlpha = .45f,
+                            icon = rememberVectorPainter(UiIcons.Copy)) {
+                            safely { store.select(store.duplicate(selected.id).id); render() }
                         }
-                        BButton(getString(R.string.action_delete), Modifier.weight(1f).item(), enabled = on, disabledAlpha = .45f) {
+                        BButton(getString(R.string.action_delete), Modifier.weight(1f), flat = true, minHeight = 38.dp, enabled = on, disabledAlpha = .45f,
+                            fill = Ui.Danger, stroke = null, textColor = Color.White, bold = true, icon = rememberVectorPainter(UiIcons.Delete)) {
                             safely {
                                 check(!TaskRuntime.isActive) { getString(R.string.profile_stop_task_first) }
                                 UiTheme.dialog(this@ProfilePage).setMessage(getString(R.string.profile_confirm_delete, selected.name)).setNegativeButton(getString(R.string.action_cancel), null)
@@ -91,15 +127,31 @@ class ProfilePage(activity: Activity, intent: Intent, close: () -> Unit) : PaneP
                             }
                         }
                     }
-                    BButton(getString(R.string.profile_import_zip), Modifier.fillMaxWidth().item(), enabled = on, disabledAlpha = .45f) {
-                        safely {
-                            check(!TaskRuntime.isActive) { getString(R.string.profile_stop_task_first) }
-                            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
-                                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_MIME_TYPES,
-                                    arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")), 201)
+                }
+                Caption(getString(R.string.profile_import_export), Modifier.item())
+                BCard(Modifier.item(), padding = PaddingValues(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BButton(getString(R.string.profile_export), Modifier.weight(1f), flat = true, minHeight = 38.dp, enabled = on, disabledAlpha = .45f,
+                            icon = rememberVectorPainter(UiIcons.Upload)) {
+                            safely {
+                                check(!TaskRuntime.isActive) { getString(R.string.profile_stop_task_first) }; exporting = selected.id
+                                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip")
+                                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "${selected.name}.zip"), 202)
+                            }
+                        }
+                        BButton(getString(R.string.profile_import_zip), Modifier.weight(1f), flat = true, minHeight = 38.dp, enabled = on, disabledAlpha = .45f,
+                            icon = rememberVectorPainter(UiIcons.Download)) {
+                            safely {
+                                check(!TaskRuntime.isActive) { getString(R.string.profile_stop_task_first) }
+                                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_MIME_TYPES,
+                                        arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")), 201)
+                            }
                         }
                     }
-                    BButton(getString(R.string.profile_import_json), Modifier.fillMaxWidth().item(), enabled = on, disabledAlpha = .45f) {
+                    Spacer(Modifier.height(8.dp))
+                    BButton(getString(R.string.profile_import_json), Modifier.fillMaxWidth(), flat = true, minHeight = 38.dp, enabled = on, disabledAlpha = .45f,
+                        icon = rememberVectorPainter(UiIcons.Download)) {
                         safely {
                             check(!TaskRuntime.isActive) { getString(R.string.profile_stop_task_first) }; importingId = selected.id
                             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 203)

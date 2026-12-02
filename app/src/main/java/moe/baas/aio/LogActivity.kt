@@ -2,6 +2,7 @@ package moe.baas.aio
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,16 +36,16 @@ class LogActivity : ComponentActivity() {
                 Ui.Ripples {
                     model.Track(LiveTask.logs, query, level)
                     Column(Modifier.fillMaxSize()) {
-                        Row(Modifier.fillMaxWidth().item(), verticalAlignment = Alignment.Top) {
-                            BText(getString(R.string.log_title), 22f, weight = androidx.compose.ui.text.font.FontWeight.ExtraBold, modifier = Modifier.weight(1f).item())
-                            ToggleButton(getString(R.string.log_follow), follows) { follows = !follows }
+                        PageHeader(getString(R.string.log_title), { finish() }, Modifier.item()) {
+                            ToggleButton(getString(R.string.log_follow), follows, minHeight = 32.dp) { follows = !follows }
+                            Spacer(Modifier.width(6.dp))
                             LogExportButton(Modifier.width(32.dp).height(32.dp))
-                            BButton(getString(R.string.action_back), flat = true) { finish() }
                         }
+                        Spacer(Modifier.height(4.dp))
                         LogSearch(query, { query = it }, Modifier.fillMaxWidth().item())
                         Row(Modifier.fillMaxWidth().item(), verticalAlignment = Alignment.CenterVertically) {
                             LogLevels(level, Modifier.weight(1f).item()) { level = it }
-                            LogCount(model, Modifier.width(80.dp))
+                            LogCount(model, Modifier.width(76.dp))
                         }
                         LogOutput(model, follows, 8.dp, Modifier.fillMaxWidth().weight(1f))
                     }

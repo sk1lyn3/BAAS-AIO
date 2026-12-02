@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,7 +21,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -90,11 +90,7 @@ class SchedulePage(activity: Activity, intent: Intent, close: () -> Unit) : Pane
     override fun Content() {
         version
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().item(), verticalAlignment = Alignment.Top) {
-                BText(draft.getString("event_name"), 22f, weight = FontWeight.ExtraBold, modifier = Modifier.weight(1f).item())
-                button(getString(R.string.action_back), Modifier.weight(1f).item()) { leave() }()
-            }
-            BText(profileName, 12f, modifier = Modifier.fillMaxWidth().item())
+            PageHeader(draft.getString("event_name"), ::leave, Modifier.item(), subtitle = profileName)
             val form = parameters
             form?.stamp
             if (form != null) Segments(listOf(getString(R.string.schedule_parameters), getString(R.string.schedule_time)),
@@ -113,9 +109,12 @@ class SchedulePage(activity: Activity, intent: Intent, close: () -> Unit) : Pane
                     }
                 } else Fields()
             }
-            Row(Modifier.fillMaxWidth().item(), verticalAlignment = Alignment.Top) {
-                button(getString(R.string.action_cancel), Modifier.weight(1f).item()) { leave() }()
-                BButton(getString(R.string.action_save), Modifier.weight(1f).item(), primary = true,
+            Divider()
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                BButton(getString(R.string.action_cancel), Modifier.weight(1f), minHeight = 42.dp) { leave() }
+                BButton(getString(R.string.action_save), Modifier.weight(1f), primary = true, minHeight = 42.dp,
                     enabled = !editingParameters || (form != null && form.canEdit && form.valid && form.dirty)) { safely { save() } }
             }
         }
