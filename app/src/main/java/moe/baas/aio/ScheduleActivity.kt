@@ -83,7 +83,12 @@ class SchedulePage(activity: Activity, intent: Intent, close: () -> Unit) : Pane
     private fun changes() = JSONObject().apply {
         val before = JSONObject(original)
         for (key in listOf("priority", "interval", "next_tick", "daily_reset", "disabled_time_range", "pre_task", "post_task")) {
-            if (draft.get(key).toString() != before.get(key).toString()) put(key, draft.get(key))
+            val value = draft.get(key)
+            val previous = before.get(key)
+            // JSON serializes whole-valued doubles as integers; compare their numeric value.
+            val equal = if (value is Number && previous is Number) value.toDouble() == previous.toDouble()
+                else value.toString() == previous.toString()
+            if (!equal) put(key, value)
         }
     }
     private fun render() {
