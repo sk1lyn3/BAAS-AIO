@@ -23,10 +23,11 @@
     <string name="debug_choose_profile">Choose profile</string>
     <string name="debug_workflow_probes">Workflow probes</string>
     <string name="debug_replay_mission">Replay mission</string>
+    <string name="debug_replay_activity_story">Replay activity story</string>
     <string name="debug_task_controls">Task controls</string>
     <string name="debug_tools">Tools</string>
     <string name="debug_wait_probe">Wait for the current probe to finish</string>
-    <string name="debug_replay_description">Normal: 24-1 · Hard: H15-3. Replays the full route, including cleared stages, and uses AP.</string>
+    <string name="debug_replay_description">Normal: 24-1 · Hard: H15-3 · Activity story: S05. Replays the full route, including cleared stages, and uses AP.</string>
     <string name="debug_cancel">Cancel</string>
     <string name="debug_start">Start</string>
     <string name="debug_run_due_once">Run due tasks once</string>
@@ -40,5 +41,5 @@
     <string name="debug_stop">Stop</string>
     <string name="debug_logs">Logs</string>
     <string name="debug_battery_settings">Battery settings</string>
-    <string name="debug_invalid_mission">Enter a normal or hard mission, e.g. 24-1 or H15-3</string>
+    <string name="debug_invalid_mission">Enter a mission, e.g. 24-1, H15-3 or S05</string>
 </resources>

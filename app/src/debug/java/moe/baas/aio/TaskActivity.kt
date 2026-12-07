@@ -54,7 +54,8 @@ class TaskActivity : Activity() {
             getString(R.string.debug_replay_mission) to { chooseExploreMission() },
             getString(R.string.debug_activity_entry) to { selectedTask = "activity_entry_probe"; pendingStart = true; startTask() })
         starters += page.actions(probes,
-            getString(R.string.debug_friend_info) to { selectedTask = "friend_probe"; pendingStart = true; startTask() })
+            getString(R.string.debug_friend_info) to { selectedTask = "friend_probe"; pendingStart = true; startTask() },
+            getString(R.string.debug_replay_activity_story) to { chooseExploreMission(activityStory = true) })
         val controls = page.actions(page.section(getString(R.string.debug_task_controls)),
             getString(R.string.debug_pause) to { command(if (TaskRuntime.state == "paused") TaskService.RESUME else TaskService.PAUSE) },
             getString(R.string.debug_stop) to { command(TaskService.STOP) },
@@ -121,16 +122,16 @@ class TaskActivity : Activity() {
                 configuration.text = profiles[index].toString()
             }.show()
     }
-    private fun chooseExploreMission() {
-        val input = UiTheme.input(this).apply { setText("H15-3"); setSingleLine(true) }
-        val dialog = UiTheme.dialog(this).setTitle(getString(R.string.debug_replay_mission))
+    private fun chooseExploreMission(activityStory: Boolean = false) {
+        val input = UiTheme.input(this).apply { setText(if (activityStory) "S05" else "H15-3"); setSingleLine(true) }
+        val dialog = UiTheme.dialog(this).setTitle(getString(if (activityStory) R.string.debug_replay_activity_story else R.string.debug_replay_mission))
             .setMessage(getString(R.string.debug_replay_description))
             .setView(UiTheme.inputPanel(this, input)).setNegativeButton(getString(R.string.debug_cancel), null)
             .setPositiveButton(getString(R.string.debug_start), null).create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val mission = input.text.toString().trim().uppercase(java.util.Locale.ROOT)
-                if (!mission.matches(Regex("(?:[1-9][0-9]*-[1-5]|H[1-9][0-9]*-[1-3])"))) {
+                if (!mission.matches(Regex("(?:[1-9][0-9]*-[1-5]|H[1-9][0-9]*-[1-3]|S0?[1-9][0-9]*)"))) {
                     input.error = getString(R.string.debug_invalid_mission)
                 } else {
                     probeOptions = org.json.JSONObject().put("mission", mission).toString()
