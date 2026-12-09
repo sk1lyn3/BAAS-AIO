@@ -1,26 +1,14 @@
 """Restore the lobby, then repeatedly check entry templates without entering the event."""
 import json
-from pathlib import Path
-import shutil
+
+import task_probe
 
 
 def run(files_dir, bridge, native, gate, cycles=0, task="activity_entry_probe", profile_path=None):
-    from core_loader import prepare
-    manifest = prepare(files_dir)
-    from platform_bindings import install
-    install()
+    _, profile, manifest = task_probe.prepare_profile(files_dir, profile_path, "activity-entry-probe")
     import cv2
     import numpy as np
     from core import image, position
-    from core.Baas_thread import func_dict
-    import core_task
-
-    profile = Path(files_dir) / "activity-entry-probe" / "profile"
-    profile.mkdir(parents=True, exist_ok=True)
-    for name in ("config.json", "event.json", "switch.json"):
-        source = Path(profile_path) / name
-        if source.exists():
-            shutil.copyfile(source, profile / name)
     evidence = {"samples": 0, "clickedEntry": False}
 
     def detect(engine, name):
@@ -44,7 +32,6 @@ def run(files_dir, bridge, native, gate, cycles=0, task="activity_entry_probe", 
         return item
 
     def probe(engine):
-        engine.to_main_page()
         evidence.update(identifier=engine.identifier, activity=engine.current_game_activity, source=manifest["head"])
         gate.log(1, f"Activity entry probe: {engine.identifier} / {engine.current_game_activity}; Core {manifest['head'][:7]}")
         gate.log(1, "Checking every second until stopped; threshold >0.8, color difference <=20; no entry clicks")
@@ -67,12 +54,6 @@ def run(files_dir, bridge, native, gate, cycles=0, task="activity_entry_probe", 
             gate.waitForNext(1000)
         return True
 
-    original = func_dict["activity_sweep"]
-    try:
-        func_dict["activity_sweep"] = probe
-        result = json.loads(core_task.run(files_dir, bridge, native, gate, task="core_task",
-                                         profile_path=str(profile), manual_task="activity_sweep"))
-        result["activityEntryProbe"] = evidence
-        return json.dumps(result, ensure_ascii=False)
-    finally:
-        func_dict["activity_sweep"] = original
+    result = task_probe.run(files_dir, bridge, native, gate, profile, "activity_sweep", probe)
+    result["activityEntryProbe"] = evidence
+    return json.dumps(result, ensure_ascii=False)

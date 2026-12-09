@@ -1,30 +1,17 @@
 """Read the first page of friend profiles; never run cleanup or confirm deletion."""
 import copy
 import json
-from pathlib import Path
-import shutil
 from statistics import median
 from types import SimpleNamespace
 
+import task_probe
+
 
 def run(files_dir, bridge, native, gate, cycles=0, task="friend_probe", profile_path=None):
-    from core_loader import prepare
-    manifest = prepare(files_dir)
-    from platform_bindings import install
-    install()
+    root, profile, manifest = task_probe.prepare_profile(files_dir, profile_path, "friend-probe")
     import cv2
-    from core.Baas_thread import func_dict
     from core.utils import merge_nearby_coordinates
     from module import friend
-    import core_task
-
-    root = Path(files_dir) / "friend-probe"
-    profile = root / "profile"
-    profile.mkdir(parents=True, exist_ok=True)
-    for name in ("config.json", "event.json", "switch.json"):
-        source = Path(profile_path) / name
-        if source.exists():
-            shutil.copyfile(source, profile / name)
     evidence = {"dryRun": True, "deleted": False, "friends": [], "source": manifest["head"]}
 
     def save_page(engine, page):
@@ -34,7 +21,6 @@ def run(files_dir, bridge, native, gate, cycles=0, task="friend_probe", profile_
         cv2.imwrite(str(root / name), engine.latest_img_array)
 
     def probe(engine):
-        engine.to_main_page()
         friend.to_friend_management(engine, True)
         evidence["identifier"] = engine.identifier
         for path in root.glob(engine.identifier + "-*.png"):
@@ -65,16 +51,12 @@ def run(files_dir, bridge, native, gate, cycles=0, task="friend_probe", profile_
             engine.config = settings
         return bool(evidence["friends"])
 
-    original = func_dict["friend"]
     select_page = friend.select_player_info
     try:
-        func_dict["friend"] = probe
         friend.select_player_info = save_page
-        result = json.loads(core_task.run(files_dir, bridge, native, gate, task="core_task",
-                                         profile_path=str(profile), manual_task="friend"))
+        result = task_probe.run(files_dir, bridge, native, gate, profile, "friend", probe)
         result["friendProbe"] = evidence
         (root / "report.json").write_text(json.dumps(result, ensure_ascii=False, indent=2))
         return json.dumps(result, ensure_ascii=False)
     finally:
-        func_dict["friend"] = original
         friend.select_player_info = select_page

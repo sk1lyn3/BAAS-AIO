@@ -1,8 +1,8 @@
 """Replay one mission or activity story using the original exploration helpers."""
 import json
-from pathlib import Path
 import re
-import shutil
+
+import task_probe
 
 
 def run(files_dir, bridge, native, gate, cycles=0, task="explore_probe", profile_path=None,
@@ -18,20 +18,8 @@ def run(files_dir, bridge, native, gate, cycles=0, task="explore_probe", profile
     hard = bool(match and match[1])
     stage = f"{match[2]}-{match[3]}" if match else None
 
-    from core_loader import prepare
-    prepare(files_dir)
-    from platform_bindings import install
-    install()
-    from core.Baas_thread import func_dict
+    _, profile, _ = task_probe.prepare_profile(files_dir, profile_path, "explore-probe")
     from module.explore_tasks import explore_task
-    import core_task
-
-    profile = Path(files_dir) / "explore-probe" / "profile"
-    profile.mkdir(parents=True, exist_ok=True)
-    for name in ("config.json", "event.json", "switch.json"):
-        source = Path(profile_path) / name
-        if source.exists():
-            shutil.copyfile(source, profile / name)
     config_path = profile / "config.json"
     config = json.loads(config_path.read_text())
     if not story:
@@ -39,7 +27,6 @@ def run(files_dir, bridge, native, gate, cycles=0, task="explore_probe", profile
         config.update({key: stage, "explore_task_use_simple_mode": False})
     config_path.write_text(json.dumps(config, ensure_ascii=False))
     task_name = "explore_activity_story" if story else ("explore_hard_task" if hard else "explore_normal_task")
-    original = func_dict[task_name]
     explore = explore_task.explore_hard_task if hard else explore_task.explore_normal_task
 
     def probe(engine):
@@ -51,14 +38,9 @@ def run(files_dir, bridge, native, gate, cycles=0, task="explore_probe", profile
             engine.to_main_page()
         return ok
 
-    try:
-        func_dict[task_name] = probe
-        result = json.loads(core_task.run(files_dir, bridge, native, gate, task="core_task",
-                                         profile_path=str(profile), manual_task=task_name))
-        result["exploreProbe"] = {"mission": mission, "force": True, "simpleMode": False}
-        return json.dumps(result, ensure_ascii=False)
-    finally:
-        func_dict[task_name] = original
+    result = task_probe.run(files_dir, bridge, native, gate, profile, task_name, probe)
+    result["exploreProbe"] = {"mission": mission, "force": True, "simpleMode": False}
+    return json.dumps(result, ensure_ascii=False)
 
 
 def replay_activity_story(engine, number):

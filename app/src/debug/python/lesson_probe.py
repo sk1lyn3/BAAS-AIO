@@ -1,28 +1,15 @@
 """Real-game lesson lookup/navigation probe: opens info, never starts a lesson."""
 import json
 from pathlib import Path
-import shutil
-import time
+
+import task_probe
 
 
 def run(files_dir, bridge, native, gate, cycles=0, task="lesson_probe", profile_path=None):
-    from core_loader import prepare
-    prepare(files_dir)
-    from platform_bindings import install
-    install()
-    from core.Baas_thread import func_dict
+    root, profile, _ = task_probe.prepare_profile(files_dir, profile_path, "lesson-probe")
     from core.lesson_students import detect_students, resolve_student
     from core import image
     from module import lesson
-    import core_task
-
-    source = Path(profile_path)
-    root = Path(files_dir) / "lesson-probe"
-    profile = root / "profile"
-    profile.mkdir(parents=True, exist_ok=True)
-    for name in ("config.json", "event.json", "switch.json"):
-        if (source / name).exists():
-            shutil.copyfile(source / name, profile / name)
     settings_path = Path(files_dir) / 'lesson-probe.json'
     settings = json.loads(settings_path.read_text()) if settings_path.exists() else {}
     values = json.loads((profile / 'config.json').read_text())
@@ -35,18 +22,6 @@ def run(files_dir, bridge, native, gate, cycles=0, task="lesson_probe", profile_
     (profile / 'config.json').write_text(json.dumps(values, ensure_ascii=False))
     evidence = {'dryRun': True, 'students': students, 'visits': []}
     current_region = None
-    deadline = time.monotonic() + 240
-
-    class ProbeGate:
-        def __getattr__(self, name):
-            return getattr(gate, name)
-
-        def checkpoint(self, phase):
-            if time.monotonic() > deadline:
-                raise TimeoutError('Lesson navigation probe exceeded 4 minutes')
-            return gate.checkpoint(phase)
-
-    original_task = func_dict['lesson']
     original_execute = lesson.execute_lesson
     original_region = lesson.get_lesson_region_num
 
@@ -76,7 +51,6 @@ def run(files_dir, bridge, native, gate, cycles=0, task="lesson_probe", profile_
         return 'lesson_report'  # Simulate accounting, never press the start button.
 
     def probe(engine):
-        engine.to_main_page()
         lesson.prepare_lesson_regions(engine)
         lesson.to_lesson_location_select(engine, True)
         evidence['realTickets'] = lesson.get_lesson_tickets(engine)
@@ -89,12 +63,9 @@ def run(files_dir, bridge, native, gate, cycles=0, task="lesson_probe", profile_
     try:
         lesson.execute_lesson = open_info_only
         lesson.get_lesson_region_num = read_region
-        func_dict['lesson'] = probe
-        result = json.loads(core_task.run(files_dir, bridge, native, ProbeGate(),
-                                         task='core_task', profile_path=str(profile), manual_task='lesson'))
+        result = task_probe.run(files_dir, bridge, native, gate, profile, 'lesson', probe, timeout_seconds=240)
         result['lessonProbe'] = evidence
         return json.dumps(result, ensure_ascii=False)
     finally:
-        func_dict['lesson'] = original_task
         lesson.execute_lesson = original_execute
         lesson.get_lesson_region_num = original_region
