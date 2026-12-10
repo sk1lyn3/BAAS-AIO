@@ -364,4 +364,5 @@
     <string name="profile_list_title">全部配置</string>
     <string name="profile_actions_title">当前配置操作</string>
     <string name="profile_import_export">导入与导出</string>
+    <string name="picker_search_empty">没有找到匹配的选项</string>
 </resources>

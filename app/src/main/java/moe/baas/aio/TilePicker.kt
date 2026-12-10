@@ -12,11 +12,25 @@ import android.widget.PopupWindow
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.ImageView
 import androidx.core.graphics.ColorUtils
+import androidx.core.widget.doAfterTextChanged
 
 /** One tile. [caption] is the small bottom line (e.g. "#1 · 12.5k"); [tag] is free for the caller. */
 /** [enabled] = false: dimmed, cannot be turned on (can still be turned off if preselected), skipped by 全选. */
-data class TileItem(val label: String, val caption: String = "", val tag: Any? = null, val enabled: Boolean = true)
+data class TileItem(
+    val label: String,
+    val caption: String = "",
+    val tag: Any? = null,
+    val enabled: Boolean = true,
+    /** Optional caller-owned image; the picker does not load files or access the network. */
+    val image: Drawable? = null,
+    /** Extra searchable names, aliases or IDs; not displayed on the tile. */
+    val searchText: String = "",
+)
 
 /**
  * Generic tiled picker (View-based, help/About dialog style).
@@ -40,6 +54,9 @@ object TilePicker {
         val bulkActions: Boolean = true,
         /** Minimum tile height in dp. */
         val tileMinHeight: Int = 66,
+        /** Non-null enables filtering by label, caption and TileItem.searchText. */
+        val searchHint: String? = null,
+        val imageSize: Int = 40,
     )
 
     /** Handle returned by [build], for embedding: read/replace the selection without rebuilding. */
@@ -58,6 +75,7 @@ object TilePicker {
         val summary = UiTheme.text(context, "", 12f, UiTheme.muted)
         val painters = arrayOfNulls<() -> Unit>(items.size)
         val dimmed = BooleanArray(items.size)
+        val visible = BooleanArray(items.size) { true }
         fun atLimit() = multi && options.maxSelect != null && selected.count { it } >= options.maxSelect
         fun dimFor(i: Int) = !selected[i] && (!items[i].enabled || atLimit())
         /** Repaint only tiles whose dimmed state flipped (e.g. limit reached / released). */
@@ -66,6 +84,7 @@ object TilePicker {
         fun changed() { refreshDim(); val sel = indices(); options.summary?.let { summary.text = it(sel) }; onChange(sel) }
         fun assign(i: Int, v: Boolean) { if (selected[i] != v) { selected[i] = v; painters[i]?.invoke() } }
         fun setAll(values: BooleanArray) {
+            require(values.size == items.size) { "values.size must equal items.size" }
             var room = if (multi) options.maxSelect ?: Int.MAX_VALUE else 1
             values.forEachIndexed { i, v -> if (!v) assign(i, false) else if (selected[i]) room-- }
             values.forEachIndexed { i, v -> if (v && !selected[i] && items[i].enabled && room > 0) { assign(i, true); room-- } }
@@ -76,7 +95,8 @@ object TilePicker {
             addView(summary, LinearLayout.LayoutParams(0, -2, 1f))
             fun action(label: String, value: Boolean) = UiTheme.text(context, label, 13f, UiTheme.blue).apply {
                 setTypeface(null, Typeface.BOLD); setPadding(dp(10), dp(6), dp(4), dp(6))
-                setOnClickListener { setAll(BooleanArray(items.size) { value }) }
+                // Bulk actions affect only the filtered results; hidden selections stay intact.
+                setOnClickListener { setAll(BooleanArray(items.size) { if (visible[it]) value else selected[it] }) }
             }
             if (multi && options.bulkActions) {
                 if (options.maxSelect == null) addView(action("全选", true))
@@ -105,9 +125,8 @@ object TilePicker {
             tile.contentDescription = listOf(items[i].label, caption).filter { it.isNotEmpty() }.joinToString("，")
         }
         val cols = options.columns.coerceAtLeast(1)
-        var row: LinearLayout? = null
-        items.forEachIndexed { i, item ->
-            if (i % cols == 0) row = UiTheme.row(context).also { root.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) }) }
+        val grid = UiTheme.column(context)
+        val tiles = items.mapIndexed { i, item ->
             val name = UiTheme.text(context, item.label, 11f).apply {
                 setTypeface(null, Typeface.BOLD); maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END
                 setLineSpacing(0f, 1.05f)
@@ -118,6 +137,16 @@ object TilePicker {
             val tile = UiTheme.column(context).apply {
                 setPadding(dp(6), dp(6), dp(6), dp(6)); minimumHeight = dp(options.tileMinHeight)
                 gravity = Gravity.CENTER_VERTICAL
+                item.image?.let { image ->
+                    name.gravity = Gravity.CENTER; sub.gravity = Gravity.CENTER
+                    addView(ImageView(context).apply {
+                        setImageDrawable(image.constantState?.newDrawable(context.resources)?.mutate() ?: image)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, LinearLayout.LayoutParams(dp(options.imageSize), dp(options.imageSize)).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(4)
+                    })
+                }
                 addView(name, if (item.caption.isEmpty()) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(-1, 0, 1f)); addView(sub)
                 isClickable = true
             }
@@ -137,10 +166,46 @@ object TilePicker {
                 }
                 changed()
             }
-            row!!.addView(tile, LinearLayout.LayoutParams(0, -1, 1f).apply { if (i % cols != 0) leftMargin = dp(5) })
+            tile
         }
-        val rest = (cols - items.size % cols) % cols
-        repeat(rest) { row?.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { leftMargin = dp(5) }) }
+        val empty = UiTheme.text(context, context.getString(R.string.picker_search_empty), 12f, UiTheme.muted).apply {
+            gravity = Gravity.CENTER; visibility = View.GONE
+        }
+        fun filter(query: String) {
+            // Reuse tiles and image drawables when results reflow; selection indices never change.
+            tiles.forEach { (it.parent as? ViewGroup)?.removeView(it) }
+            grid.removeAllViews()
+            var row: LinearLayout? = null
+            var count = 0
+            items.forEachIndexed { i, item ->
+                visible[i] = query.isEmpty() || listOf(item.label, item.caption, item.searchText).any { it.contains(query, ignoreCase = true) }
+                if (!visible[i]) return@forEachIndexed
+                val column = count++ % cols
+                if (column == 0) row = UiTheme.row(context).also {
+                    grid.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+                }
+                row!!.addView(tiles[i], LinearLayout.LayoutParams(0, -1, 1f).apply { if (column != 0) leftMargin = dp(5) })
+            }
+            repeat((cols - count % cols) % cols) {
+                row?.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { leftMargin = dp(5) })
+            }
+            empty.visibility = if (count == 0) View.VISIBLE else View.GONE
+        }
+        options.searchHint?.let { hint ->
+            root.isFocusableInTouchMode = true // Do not open the keyboard until the user taps Search.
+            val search = UiTheme.input(context).apply {
+                this.hint = hint; contentDescription = hint; setSingleLine(true)
+                imeOptions = EditorInfo.IME_ACTION_SEARCH
+                setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
+                compoundDrawableTintList = android.content.res.ColorStateList.valueOf(UiTheme.muted)
+                compoundDrawablePadding = dp(8)
+                doAfterTextChanged { filter(it.toString().trim()) }
+            }
+            root.addView(search, 0, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(6) })
+        }
+        root.addView(grid)
+        root.addView(empty)
+        filter("")
         options.summary?.let { summary.text = it(indices()) }
         return Handle(root, selected) { setAll(it) }
     }
