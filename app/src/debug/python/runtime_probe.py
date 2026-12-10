@@ -2,7 +2,6 @@
 import importlib
 import hashlib
 import json
-import os
 from pathlib import Path
 import platform
 import shutil
@@ -14,18 +13,32 @@ import zipfile
 
 
 def run(files_dir):
+    from core_loader import prepare
+    prepare(files_dir)
     from platform_bindings import install
     install()
+    from core import position
+    # Offline fixtures must not replace the live task's image dictionaries.
+    saved = {name: getattr(position, name).copy()
+             for name in ("image_dic", "image_x_y_range", "initialized_image")}
+    try:
+        return _run(files_dir, Path.cwd())
+    finally:
+        for name, values in saved.items():
+            target = getattr(position, name)
+            target.clear()
+            target.update(values)
+
+
+def _run(files_dir, source):
     root = Path(files_dir) / "baas-probe"
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(exist_ok=True)
-    shutil.copytree(Path(files_dir) / "baas-core", root, dirs_exist_ok=True,
+    shutil.copytree(source, root, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__"))
     with zipfile.ZipFile(Path(files_dir) / "probe-fixtures.zip") as archive:
         archive.extractall(root)
-    sys.path.insert(0, str(root))
-    os.chdir(root)
     manifest = json.loads((root / "source-manifest.json").read_text())
     for name, digest in manifest["files"].items():
         assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest, name
