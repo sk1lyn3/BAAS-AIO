@@ -56,6 +56,8 @@ class TaskActivity : Activity() {
         starters += page.actions(probes,
             getString(R.string.debug_friend_info) to { selectedTask = "friend_probe"; pendingStart = true; startTask() },
             getString(R.string.debug_replay_activity_story) to { chooseExploreMission(activityStory = true) })
+        starters += page.actions(probes,
+            getString(R.string.debug_final_restriction) to { selectedTask = "final_restriction_probe"; pendingStart = true; startTask() })
         val controls = page.actions(page.section(getString(R.string.debug_task_controls)),
             getString(R.string.debug_pause) to { command(if (TaskRuntime.state == "paused") TaskService.RESUME else TaskService.PAUSE) },
             getString(R.string.debug_stop) to { command(TaskService.STOP) },
