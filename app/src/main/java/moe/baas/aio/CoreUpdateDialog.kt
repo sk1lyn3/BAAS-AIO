@@ -123,15 +123,38 @@ object CoreUpdateDialog {
 
     private fun checkForUpdate(activity: Activity) {
         val waiting = progress(activity, activity.getString(R.string.update_checking))
-        background(activity, waiting.dialog, { CoreUpdater.check(activity) }) { result ->
-            val offer = result.offer
+        background(activity, waiting.dialog, { CoreUpdater.checkAll(activity) }) { checks ->
+            val result = checks.core.getOrNull()
+            val app = checks.app.getOrNull()
+            val offer = result?.offer
             if (offer == null) {
-                if (result.needsAppUpdate) {
+                if (app != null) {
+                    val body = UiTheme.column(activity).apply {
+                        val p = UiTheme.dp(activity, 20); setPadding(p, UiTheme.dp(activity, 4), p, 0)
+                        addView(UiTheme.text(activity, app.tag, 15f, UiTheme.blue))
+                        val notes = app.notes.trim()
+                        val text = if (notes.lineSequence().firstOrNull()?.trim() == "# ${app.tag}")
+                            notes.substringAfter('\n', "").trimStart() else notes
+                        if (text.isNotBlank()) {
+                            addView(UiTheme.text(activity, activity.getString(R.string.update_release_notes), 13f).apply { setTypeface(null, Typeface.BOLD); setPadding(paddingLeft, UiTheme.dp(activity, 10), paddingRight, 0) })
+                            addView(ReleaseNotes.view(activity, text))
+                        }
+                        if (checks.core.isFailure) addView(UiTheme.text(activity, activity.getString(R.string.update_core_check_failed), 12f, UiTheme.muted))
+                    }
+                    UiTheme.dialog(activity).setTitle(activity.getString(R.string.update_available))
+                        .setView(ScrollView(activity).apply { addView(body) })
+                        .setPositiveButton(activity.getString(R.string.update_open_download)) { _, _ -> openAppDownload(activity) }
+                        .setNegativeButton(activity.getString(R.string.action_later), null).show()
+                } else if (result?.needsAppUpdate == true) {
                     UiTheme.dialog(activity).setTitle(activity.getString(R.string.update_app_required)).setMessage(activity.getString(R.string.update_app_required_message))
                         .setPositiveButton(activity.getString(R.string.update_open_download)) { _, _ -> openAppDownload(activity) }
                         .setNegativeButton(activity.getString(R.string.action_close), null).show()
                 } else {
-                    UiTheme.dialog(activity).setMessage(activity.getString(R.string.update_already_latest)).setPositiveButton(activity.getString(R.string.action_ok), null).show()
+                    val message = listOf(
+                        activity.getString(if (checks.core.isSuccess) R.string.update_already_latest else R.string.update_core_check_failed),
+                        activity.getString(if (checks.app.isSuccess) R.string.update_app_already_latest else R.string.update_app_check_failed)
+                    ).joinToString("\n")
+                    UiTheme.dialog(activity).setMessage(message).setPositiveButton(activity.getString(R.string.action_ok), null).show()
                 }
                 return@background
             }
@@ -139,23 +162,26 @@ object CoreUpdateDialog {
                 val p = UiTheme.dp(activity, 20); setPadding(p, UiTheme.dp(activity, 4), p, 0)
                 addView(UiTheme.text(activity, version(offer.commit, offer.commitTime), 15f, UiTheme.blue))
                 addView(UiTheme.text(activity, activity.getString(R.string.update_size, megabytes(offer.size)), 12f, UiTheme.muted))
-                if (offer.notes.isNotBlank()) {
+                val appLink = if (app != null) activity.getString(R.string.update_app_release_link, app.tag)
+                    else if (result?.needsAppUpdate == true) activity.getString(R.string.update_app_available) else null
+                if (offer.notes.isNotBlank() || appLink != null) {
                     addView(UiTheme.text(activity, activity.getString(R.string.update_release_notes), 13f).apply { setTypeface(null, Typeface.BOLD); setPadding(paddingLeft, UiTheme.dp(activity, 10), paddingRight, 0) })
-                    addView(ReleaseNotes.view(activity, offer.notes))
+                    if (appLink != null) addView(ReleaseNotes.view(activity, "[$appLink]($appDownloadUrl)"))
+                    if (offer.notes.isNotBlank()) addView(ReleaseNotes.view(activity, offer.notes))
                 }
-                if (result.needsAppUpdate) addView(UiTheme.text(activity, activity.getString(R.string.update_app_available), 12f, UiTheme.muted))
+                if (checks.app.isFailure) addView(UiTheme.text(activity, activity.getString(R.string.update_app_check_failed), 12f, UiTheme.muted))
             }
             val dialog = UiTheme.dialog(activity).setTitle(activity.getString(R.string.update_available)).setView(ScrollView(activity).apply { addView(body) })
                 .setPositiveButton(activity.getString(R.string.update_download_install)) { _, _ -> install(activity, offer) }
                 .setNegativeButton(activity.getString(R.string.action_cancel), null)
-            if (result.needsAppUpdate) dialog.setNeutralButton(activity.getString(R.string.update_app)) { _, _ -> openAppDownload(activity) }
             dialog.show()
         }
     }
 
+    private val appDownloadUrl get() = BuildConfig.CORE_CHANNEL_URL.substringBefore("/releases/") + "/releases/latest"
+
     private fun openAppDownload(activity: Activity) = safely(activity) {
-        val url = BuildConfig.CORE_CHANNEL_URL.substringBefore("/releases/") + "/releases/latest"
-        activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        activity.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(appDownloadUrl)))
     }
 
     private fun megabytes(bytes: Long) = String.format(Locale.ROOT, "%.1f", bytes / 1048576.0)

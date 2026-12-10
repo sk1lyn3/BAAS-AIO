@@ -51,6 +51,10 @@
     <string name="update_available">发现新版本</string>
     <string name="update_download_install">下载并安装</string>
     <string name="update_app">更新应用</string>
+    <string name="update_app_release_link">%1$s 已发布</string>
+    <string name="update_app_already_latest">当前应用已是最新版本</string>
+    <string name="update_app_check_failed">应用版本检查失败，请稍后重试</string>
+    <string name="update_core_check_failed">Core 检查失败，请稍后重试</string>
     <string name="update_downloading">正在下载</string>
     <string name="update_installing">正在安装</string>
     <string name="update_installed">安装完成</string>
