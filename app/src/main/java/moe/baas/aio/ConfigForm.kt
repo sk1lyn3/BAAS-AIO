@@ -112,7 +112,9 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
         if (value is JSONArray) return when (field.optString("kind")) {
             "shop" -> context.getString(R.string.goods_count, (0 until value.length()).count { value.optInt(it) == 1 })
             "teams" -> context.getString(R.string.team_count, value.length())
-            else -> (0 until value.length()).joinToString("、") { value.get(it).toString() }.ifEmpty { context.getString(R.string.input_not_set) }
+            else -> if (field.getString("key") == "lesson_favorStudent" && value.length() > 0)
+                context.getString(R.string.student_count, value.length())
+            else (0 until value.length()).joinToString("、") { value.get(it).toString() }.ifEmpty { context.getString(R.string.input_not_set) }
         }
         if (field.getString("key") == "main_story_regions") return value.toString().ifEmpty { context.getString(R.string.story_all_chapters) }
         val choices = field.optJSONArray("options")
@@ -248,6 +250,11 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
     }
     private fun edit(field: JSONObject) {
         val key = field.getString("key"); val value = draft.get(key)
+        if (key == "lesson_favorStudent") {
+            StudentPicker.show(context, field.getString("label"), value as JSONArray,
+                onManual = { editText(field, value) }, onDone = { safely { set(field, it) } })
+            return
+        }
         when (field.optString("kind")) {
             "shop" -> editShop(field, value as JSONArray)
             "teams" -> editTeams(field, value as JSONArray)

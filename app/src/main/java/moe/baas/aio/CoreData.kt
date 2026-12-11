@@ -26,4 +26,11 @@ object CoreData {
     fun read(context: Context, name: String): String =
         directory(context)?.let { File(it, name) }?.takeIf { it.isFile }?.readText()
             ?: context.assets.open(name).bufferedReader().use { it.readText() }
+
+    /** Call from a worker: reuse the verified Core extraction, without starting Python. */
+    fun source(context: Context): File {
+        directory(context)?.let { return File(it.parentFile, "source") }
+        BundledAssets.sync(context, "baas-source.zip")
+        return File(context.filesDir, "baas-core")
+    }
 }

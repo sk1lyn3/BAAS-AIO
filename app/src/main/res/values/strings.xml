@@ -365,4 +365,9 @@
     <string name="profile_actions_title">当前配置操作</string>
     <string name="profile_import_export">导入与导出</string>
     <string name="picker_search_empty">没有找到匹配的选项</string>
+    <string name="student_count">已选 %1$d 名</string>
+    <string name="student_priority">优先级 %1$d</string>
+    <string name="student_search_hint">搜索名称、别名或 ID</string>
+    <string name="student_loading">正在加载学生…</string>
+    <string name="student_manual_input">直接输入</string>
 </resources>

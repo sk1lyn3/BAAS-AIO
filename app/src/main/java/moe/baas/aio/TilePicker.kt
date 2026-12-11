@@ -4,15 +4,19 @@ import android.content.Context
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
+import android.widget.BaseAdapter
+import android.widget.GridView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.FrameLayout
 import android.widget.PopupWindow
+import android.widget.ProgressBar
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.ImageView
@@ -30,6 +34,11 @@ data class TileItem(
     val image: Drawable? = null,
     /** Extra searchable names, aliases or IDs; not displayed on the tile. */
     val searchText: String = "",
+    val accentColor: Int? = null,
+    /** Optional category key for the filter bar. */
+    val filterKey: String? = null,
+    /** Optional cached aliases, already processed by Options.normalizeSearch. Labels remain searchable. */
+    val normalizedSearchTerms: List<String>? = null,
 )
 
 /**
@@ -38,6 +47,10 @@ data class TileItem(
  * changed are repainted, so nothing re-lays out or flashes.
  */
 object TilePicker {
+    private class CoverBinding(val bind: (Int) -> Unit)
+
+    data class Filter(val key: String?, val label: String, val color: Int? = null)
+
     enum class Mode { SINGLE, MULTI }
     /** Dropdown list width: WRAP = longest label + padding + ✓ slot (min [WRAP_MIN_DP]); ANCHOR = anchor width (min ChoiceMenu.FALLBACK_WIDTH), like ChoiceMenu. */
     enum class WidthMode { WRAP, ANCHOR }
@@ -57,11 +70,22 @@ object TilePicker {
         /** Non-null enables filtering by label, caption and TileItem.searchText. */
         val searchHint: String? = null,
         val imageSize: Int = 40,
+        /** Non-null renders a cover image with an overlaid title instead of a small icon. */
+        val imageAspectRatio: Float? = null,
+        val orderedSelection: Boolean = false,
+        val normalizeSearch: (String) -> String = { it },
+        val filters: List<Filter> = emptyList(),
+        /** Keep chosen items before matching results, in selection order. */
+        val keepSelectedVisible: Boolean = false,
+        /** Show loading inside the card area; data controls stay disabled until replaced. */
+        val loadingText: String? = null,
     )
 
     /** Handle returned by [build], for embedding: read/replace the selection without rebuilding. */
-    class Handle internal constructor(val view: LinearLayout, val selected: BooleanArray, private val apply: (BooleanArray) -> Unit) {
-        fun indices() = selected.indices.filter { selected[it] }
+    class Handle internal constructor(val view: LinearLayout, val selected: BooleanArray,
+                                      private val apply: (BooleanArray) -> Unit,
+                                      private val readSelection: () -> List<Int>) {
+        fun indices() = readSelection()
         fun set(values: BooleanArray) = apply(values)
     }
 
@@ -76,13 +100,37 @@ object TilePicker {
         val painters = arrayOfNulls<() -> Unit>(items.size)
         val dimmed = BooleanArray(items.size)
         val visible = BooleanArray(items.size) { true }
+        val order = if (options.orderedSelection) selected.indices.filter { selected[it] }.toMutableList() else null
+        val cover = options.imageAspectRatio != null
+        require(options.imageAspectRatio == null || options.imageAspectRatio.isFinite() && options.imageAspectRatio > 0)
+        val searchKeys = items.map { item ->
+            listOf(item.label, item.caption).map(options.normalizeSearch) +
+                (item.normalizedSearchTerms ?: item.searchText.lines().map(options.normalizeSearch))
+        }
+        var searchQuery = ""
+        var activeFilter = options.filters.firstOrNull()?.key
+        var refreshFilter: () -> Unit = {}
         fun atLimit() = multi && options.maxSelect != null && selected.count { it } >= options.maxSelect
-        fun dimFor(i: Int) = !selected[i] && (!items[i].enabled || atLimit())
+        fun dimFor(i: Int, limit: Boolean = atLimit()) = !selected[i] && (!items[i].enabled || limit)
         /** Repaint only tiles whose dimmed state flipped (e.g. limit reached / released). */
-        fun refreshDim() { for (i in items.indices) if (dimmed[i] != dimFor(i)) painters[i]?.invoke() }
-        fun indices() = selected.indices.filter { selected[it] }
-        fun changed() { refreshDim(); val sel = indices(); options.summary?.let { summary.text = it(sel) }; onChange(sel) }
-        fun assign(i: Int, v: Boolean) { if (selected[i] != v) { selected[i] = v; painters[i]?.invoke() } }
+        fun refreshDim() {
+            val limit = atLimit()
+            for (i in items.indices) if (dimmed[i] != dimFor(i, limit)) painters[i]?.invoke()
+        }
+        fun indices() = order?.toList() ?: selected.indices.filter { selected[it] }
+        fun changed() {
+            refreshDim()
+            order?.forEach { painters[it]?.invoke() }
+            if (options.keepSelectedVisible) refreshFilter()
+            val sel = indices(); options.summary?.let { summary.text = it(sel) }; onChange(sel)
+        }
+        fun assign(i: Int, v: Boolean) {
+            if (selected[i] != v) {
+                selected[i] = v
+                if (v) order?.add(i) else order?.remove(i)
+                painters[i]?.invoke()
+            }
+        }
         fun setAll(values: BooleanArray) {
             require(values.size == items.size) { "values.size must equal items.size" }
             var room = if (multi) options.maxSelect ?: Int.MAX_VALUE else 1
@@ -95,6 +143,7 @@ object TilePicker {
             addView(summary, LinearLayout.LayoutParams(0, -2, 1f))
             fun action(label: String, value: Boolean) = UiTheme.text(context, label, 13f, UiTheme.blue).apply {
                 setTypeface(null, Typeface.BOLD); setPadding(dp(10), dp(6), dp(4), dp(6))
+                isEnabled = options.loadingText == null
                 // Bulk actions affect only the filtered results; hidden selections stay intact.
                 setOnClickListener { setAll(BooleanArray(items.size) { if (visible[it]) value else selected[it] }) }
             }
@@ -110,12 +159,16 @@ object TilePicker {
             // Disabled look: same tile, faded to 40% and greyed text; both themes stay legible.
             tile.alpha = if (dim) 0.4f else 1f
             tile.isEnabled = !dim
-            tile.background = UiTheme.background(context,
-                if (on) ColorUtils.setAlphaComponent(UiTheme.blue, 0x2A) else UiTheme.pale, 10).apply {
-                setStroke(dp(if (on) 2 else 1), if (on) UiTheme.blue else ColorUtils.setAlphaComponent(UiTheme.muted, 0x40))
-            }
-            name.setTextColor(if (on) UiTheme.blue else if (dim) UiTheme.muted else UiTheme.navy)
-            if (caption.isEmpty()) {
+            val background = tile.background as? GradientDrawable
+                ?: UiTheme.background(context, UiTheme.pale, 10).also { tile.background = it }
+            background.setColor(if (on) ColorUtils.setAlphaComponent(UiTheme.blue, 0x2A) else UiTheme.pale)
+            background.setStroke(dp(if (on) 2 else 1), if (on) UiTheme.blue else ColorUtils.setAlphaComponent(UiTheme.muted, 0x40))
+            name.setTextColor(if (cover) Color.WHITE else if (on) UiTheme.blue else if (dim) UiTheme.muted else UiTheme.navy)
+            if (cover) {
+                name.text = items[i].label
+                sub.visibility = if (on) View.VISIBLE else View.GONE
+                sub.text = order?.indexOf(i)?.plus(1)?.toString() ?: "✓"
+            } else if (caption.isEmpty()) {
                 // Captionless tiles (e.g. dropdown lists): one line, ✓ goes after the label.
                 sub.visibility = View.GONE
                 name.text = if (on) "${items[i].label}  ✓" else items[i].label
@@ -123,10 +176,16 @@ object TilePicker {
             // Accessibility: TalkBack reads label + caption and the selected / disabled state.
             tile.isSelected = on
             tile.contentDescription = listOf(items[i].label, caption).filter { it.isNotEmpty() }.joinToString("，")
+            if (on && order != null) tile.contentDescription = "${items[i].label}，" +
+                context.getString(R.string.student_priority, order.indexOf(i) + 1)
         }
         val cols = options.columns.coerceAtLeast(1)
         val grid = UiTheme.column(context)
-        val tiles = items.mapIndexed { i, item ->
+        fun createTile(index: Int): LinearLayout {
+            var i = index
+            var item = items[i]
+            var portrait: ImageView? = null
+            var stripe: View? = null
             val name = UiTheme.text(context, item.label, 11f).apply {
                 setTypeface(null, Typeface.BOLD); maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END
                 setLineSpacing(0f, 1.05f)
@@ -134,24 +193,82 @@ object TilePicker {
             val sub = UiTheme.text(context, "", 10f, UiTheme.muted).apply {
                 maxLines = 1; setPadding(0, dp(2), 0, 0)
             }
-            val tile = UiTheme.column(context).apply {
-                setPadding(dp(6), dp(6), dp(6), dp(6)); minimumHeight = dp(options.tileMinHeight)
-                gravity = Gravity.CENTER_VERTICAL
-                item.image?.let { image ->
-                    name.gravity = Gravity.CENTER; sub.gravity = Gravity.CENTER
-                    addView(ImageView(context).apply {
-                        setImageDrawable(image.constantState?.newDrawable(context.resources)?.mutate() ?: image)
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }, LinearLayout.LayoutParams(dp(options.imageSize), dp(options.imageSize)).apply {
-                        gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(4)
-                    })
+            val tile = (if (!cover) UiTheme.column(context) else object : LinearLayout(context) {
+                init { orientation = VERTICAL }
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val width = MeasureSpec.getSize(widthMeasureSpec)
+                    val height = ((width - dp(4)) / options.imageAspectRatio!!).toInt() + dp(4)
+                    super.onMeasure(widthMeasureSpec,
+                        MeasureSpec.makeMeasureSpec(maxOf(height, dp(options.tileMinHeight)), MeasureSpec.EXACTLY))
                 }
-                addView(name, if (item.caption.isEmpty()) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(-1, 0, 1f)); addView(sub)
+            }).apply {
+                val padding = dp(if (cover) 2 else 6)
+                setPadding(padding, padding, padding, padding); minimumHeight = dp(options.tileMinHeight)
+                gravity = Gravity.CENTER_VERTICAL
+                if (cover) {
+                    val panel = FrameLayout(context).apply {
+                        background = UiTheme.background(context, UiTheme.pale, 8); clipToOutline = true
+                    }
+                    portrait = ImageView(context).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+                    panel.addView(portrait, FrameLayout.LayoutParams(-1, -1))
+                    panel.addView(View(context).apply {
+                        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                            intArrayOf(Color.TRANSPARENT, Color.argb(225, 16, 22, 36)))
+                    }, FrameLayout.LayoutParams(-1, dp(44), Gravity.BOTTOM))
+                    name.apply {
+                        setSingleLine(true); includeFontPadding = false
+                        setAutoSizeTextTypeUniformWithConfiguration(8, 10, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                    }
+                    panel.addView(name, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+                        setMargins(dp(4), 0, dp(4), dp(4))
+                    })
+                    stripe = View(context)
+                    panel.addView(stripe, FrameLayout.LayoutParams(-1, dp(3), Gravity.BOTTOM))
+                    sub.apply {
+                        gravity = Gravity.CENTER; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
+                        setPadding(dp(4), 0, dp(4), 0); minWidth = dp(22)
+                        background = UiTheme.background(context, UiTheme.blue, 11)
+                    }
+                    panel.addView(sub, FrameLayout.LayoutParams(-2, dp(22), Gravity.TOP or Gravity.END).apply {
+                        topMargin = dp(4); rightMargin = dp(4)
+                    })
+                    addView(panel, LinearLayout.LayoutParams(-1, -1))
+                } else {
+                    item.image?.let { image ->
+                        name.gravity = Gravity.CENTER; sub.gravity = Gravity.CENTER
+                        addView(ImageView(context).apply {
+                            setImageDrawable(image.constantState?.newDrawable(context.resources)?.mutate() ?: image)
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        }, LinearLayout.LayoutParams(dp(options.imageSize), dp(options.imageSize)).apply {
+                            gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(4)
+                        })
+                    }
+                    addView(name, if (item.caption.isEmpty()) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(-1, 0, 1f)); addView(sub)
+                }
                 isClickable = true
             }
-            painters[i] = { paint(i, tile, name, sub, item.caption, selected[i]) }
-            painters[i]!!()
+            val repaint = { paint(i, tile, name, sub, item.caption, selected[i]) }
+            if (cover) {
+                tile.tag = CoverBinding { next ->
+                    if (painters[i] === repaint) painters[i] = null
+                    i = next; item = items[i]
+                    val image = item.image
+                    portrait!!.setImageDrawable(image?.constantState?.newDrawable(context.resources)?.mutate() ?: image)
+                    stripe!!.setBackgroundColor(item.accentColor ?: Color.TRANSPARENT)
+                    if (tile.isAttachedToWindow) painters[i] = repaint
+                    repaint()
+                }
+                tile.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) { painters[i] = repaint; repaint() }
+                    override fun onViewDetachedFromWindow(v: View) {
+                        if (painters[i] === repaint) painters[i] = null
+                    }
+                })
+            } else { painters[i] = repaint; repaint() }
             tile.setOnClickListener {
                 if (multi) {
                     if (!selected[i] && dimFor(i)) return@setOnClickListener
@@ -166,35 +283,84 @@ object TilePicker {
                 }
                 changed()
             }
-            tile
+            return tile
+        }
+        // Large portrait rosters recycle visible cards; the compact text/icon picker stays unchanged.
+        val tiles = if (cover) emptyList() else items.indices.map(::createTile)
+        var filtered = items.indices.toList()
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = filtered.size
+            override fun getItem(position: Int) = items[filtered[position]]
+            override fun getItemId(position: Int) = filtered[position].toLong()
+            override fun hasStableIds() = true
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                (convertView ?: createTile(filtered[position])).also {
+                    (it.tag as CoverBinding).bind(filtered[position])
+                }
+        }
+        fun viewportHeight(heightMeasureSpec: Int): Int {
+            val limit = (context.resources.displayMetrics.heightPixels * .65f).toInt()
+            return if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) limit
+                else minOf(limit, View.MeasureSpec.getSize(heightMeasureSpec))
+        }
+        val covers = if (!cover) null else object : GridView(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val width = MeasureSpec.getSize(widthMeasureSpec)
+                val cell = (width - dp(5) * (cols - 1)) / cols
+                val height = maxOf(((cell - dp(4)) / options.imageAspectRatio!!).toInt() + dp(4), dp(options.tileMinHeight))
+                val rows = (filtered.size + cols - 1) / cols
+                val desired = rows * height + maxOf(0, rows - 1) * dp(5)
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(
+                    minOf(desired, viewportHeight(heightMeasureSpec)), MeasureSpec.EXACTLY))
+            }
+        }.apply {
+            numColumns = cols; horizontalSpacing = dp(5); verticalSpacing = dp(5)
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            selector = ColorDrawable(Color.TRANSPARENT)
+            this.adapter = adapter
         }
         val empty = UiTheme.text(context, context.getString(R.string.picker_search_empty), 12f, UiTheme.muted).apply {
             gravity = Gravity.CENTER; visibility = View.GONE
         }
-        fun filter(query: String) {
-            // Reuse tiles and image drawables when results reflow; selection indices never change.
-            tiles.forEach { (it.parent as? ViewGroup)?.removeView(it) }
-            grid.removeAllViews()
-            var row: LinearLayout? = null
-            var count = 0
-            items.forEachIndexed { i, item ->
-                visible[i] = query.isEmpty() || listOf(item.label, item.caption, item.searchText).any { it.contains(query, ignoreCase = true) }
-                if (!visible[i]) return@forEachIndexed
-                val column = count++ % cols
-                if (column == 0) row = UiTheme.row(context).also {
-                    grid.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+        fun filter(query: String, resetScroll: Boolean = true) {
+            searchQuery = query
+            val normalized = options.normalizeSearch(query)
+            val pinned = if (options.keepSelectedVisible) indices() else emptyList()
+            val matches = items.indices.filter { i ->
+                val matchesSearch = normalized.isEmpty() || searchKeys[i].any { it.contains(normalized, ignoreCase = true) }
+                val matchesCategory = activeFilter == null || items[i].filterKey == activeFilter
+                visible[i] = matchesSearch && matchesCategory || options.keepSelectedVisible && selected[i]
+                visible[i] && !(options.keepSelectedVisible && selected[i])
+            }
+            filtered = pinned + matches
+            if (covers != null) {
+                adapter.notifyDataSetChanged()
+                if (resetScroll) covers.setSelection(0)
+                covers.requestLayout()
+            } else {
+                // Reuse small text/icon tiles while keeping their original selection indices.
+                tiles.forEach { (it.parent as? ViewGroup)?.removeView(it) }
+                grid.removeAllViews()
+                var row: LinearLayout? = null
+                filtered.forEachIndexed { count, i ->
+                    val column = count % cols
+                    if (column == 0) row = UiTheme.row(context).also {
+                        grid.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+                    }
+                    row!!.addView(tiles[i], LinearLayout.LayoutParams(0, -1, 1f).apply { if (column != 0) leftMargin = dp(5) })
                 }
-                row!!.addView(tiles[i], LinearLayout.LayoutParams(0, -1, 1f).apply { if (column != 0) leftMargin = dp(5) })
+                repeat((cols - filtered.size % cols) % cols) {
+                    row?.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { leftMargin = dp(5) })
+                }
             }
-            repeat((cols - count % cols) % cols) {
-                row?.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { leftMargin = dp(5) })
-            }
-            empty.visibility = if (count == 0) View.VISIBLE else View.GONE
+            empty.visibility = if (filtered.isEmpty() && options.loadingText == null) View.VISIBLE else View.GONE
         }
+        refreshFilter = { filter(searchQuery, resetScroll = false) }
         options.searchHint?.let { hint ->
             root.isFocusableInTouchMode = true // Do not open the keyboard until the user taps Search.
             val search = UiTheme.input(context).apply {
                 this.hint = hint; contentDescription = hint; setSingleLine(true)
+                isEnabled = options.loadingText == null
                 imeOptions = EditorInfo.IME_ACTION_SEARCH
                 setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
                 compoundDrawableTintList = android.content.res.ColorStateList.valueOf(UiTheme.muted)
@@ -203,11 +369,60 @@ object TilePicker {
             }
             root.addView(search, 0, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(6) })
         }
-        root.addView(grid)
+        if (options.filters.isNotEmpty()) {
+            val bar = UiTheme.row(context, Gravity.CENTER_VERTICAL).apply {
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                background = UiTheme.background(context, UiTheme.surface, 12).apply { setStroke(dp(1), UiTheme.border) }
+            }
+            val buttons = options.filters.map { filter ->
+                UiTheme.text(context, filter.label, 11f).apply {
+                    gravity = Gravity.CENTER; setSingleLine(true)
+                    isEnabled = options.loadingText == null
+                    setTypeface(null, Typeface.BOLD)
+                    bar.addView(this, LinearLayout.LayoutParams(0, dp(28), 1f))
+                }
+            }
+            fun paintFilters() {
+                options.filters.forEachIndexed { i, filter ->
+                    val on = filter.key == activeFilter
+                    val color = filter.color?.let { if (Ui.night) ColorUtils.blendARGB(it, Color.WHITE, .3f) else it } ?: UiTheme.blue
+                    buttons[i].apply {
+                        isSelected = on
+                        setTextColor(if (on) color else UiTheme.muted)
+                        background = UiTheme.quietRipple(context,
+                            if (on) ColorUtils.setAlphaComponent(color, 0x25) else Color.TRANSPARENT, 9)
+                    }
+                }
+            }
+            buttons.forEachIndexed { i, button -> button.setOnClickListener {
+                activeFilter = options.filters[i].key
+                paintFilters(); filter(searchQuery)
+            } }
+            paintFilters()
+            root.addView(bar, if (options.searchHint != null) 1 else 0,
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        }
+        val loading = options.loadingText?.let { message ->
+            object : LinearLayout(context) {
+                init { orientation = VERTICAL }
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(
+                        viewportHeight(heightMeasureSpec), MeasureSpec.EXACTLY))
+                }
+            }.apply {
+                gravity = Gravity.CENTER
+                addView(ProgressBar(context).apply {
+                    indeterminateTintList = android.content.res.ColorStateList.valueOf(UiTheme.blue)
+                }, LinearLayout.LayoutParams(dp(24), dp(24)))
+                addView(UiTheme.text(context, message, 12f, UiTheme.muted),
+                    LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10) })
+            }
+        }
+        root.addView(loading ?: covers ?: grid, LinearLayout.LayoutParams(-1, -2))
         root.addView(empty)
         filter("")
         options.summary?.let { summary.text = it(indices()) }
-        return Handle(root, selected) { setAll(it) }
+        return Handle(root, selected, ::setAll, ::indices)
     }
 
     /** Dialog helper: OK returns selected indices; Cancel discards (caller's array is not touched). */
@@ -215,7 +430,7 @@ object TilePicker {
         val working = initial.copyOf()
         val handle = build(context, items, working, options)
         UiTheme.dialog(context).setTitle(title)
-            .setView(ScrollView(context).apply { addView(handle.view) })
+            .setView(if (options.imageAspectRatio != null) handle.view else ScrollView(context).apply { addView(handle.view) })
             .setNegativeButton("取消", null)
             .setPositiveButton("确定") { _, _ -> onDone(handle.indices()) }
             .show()
@@ -277,7 +492,7 @@ object TilePicker {
         // Like show(): work on a copy, so the caller's array only changes through onDone.
         val handle = build(context, items, selected.copyOf(), options) { sel -> if (single && sel.isNotEmpty()) { picked = true; dd.dismiss() } }
         handle.view.setPadding(dp(6), dp(2), dp(6), dp(8))
-        val scroll = ScrollView(context).apply { addView(handle.view) }
+        val scroll = if (options.imageAspectRatio != null) handle.view else ScrollView(context).apply { addView(handle.view) }
         val card = FrameLayout(context).apply {
             background = ChoiceMenu.panelBackground(context); clipToOutline = true; addView(scroll)
             if (android.os.Build.VERSION.SDK_INT >= 28) accessibilityPaneTitle = "选项"
@@ -287,7 +502,7 @@ object TilePicker {
         dd = place(anchor, anchorRect, card, width, card.measuredHeight, dp(ChoiceMenu.ELEVATION), handle) {
             if (!single || picked) onDone(handle.indices())
         }
-        handle.selected.indexOfFirst { it }.takeIf { it > 0 }?.let { i -> scroll.post { scroll.scrollTo(0, (i / cols) * dp(options.tileMinHeight + 5) - dd.height / 3) } }
+        handle.selected.indexOfFirst { it }.takeIf { it > 0 && scroll is ScrollView }?.let { i -> scroll.post { scroll.scrollTo(0, (i / cols) * dp(options.tileMinHeight + 5) - dd.height / 3) } }
         return dd
     }
 
