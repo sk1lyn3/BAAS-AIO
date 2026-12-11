@@ -1,0 +1,107 @@
+package moe.baas.aio
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import org.robolectric.Robolectric
+import org.robolectric.Shadows
+import org.robolectric.shadows.ShadowDialog
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class)
+class HardStagesTest {
+    @Test fun existingPlanSelectsEachStageIndependently() {
+        assertEquals(listOf("14-3"), HardStages.selected("14-3-1"))
+        assertEquals(listOf("14-3", "20-3"), HardStages.selected("14-3-1,20-3-max"))
+    }
+
+    @Test fun newStagesDefaultToThreeWhileExistingCountsSurvive() {
+        assertEquals("14-3-3,20-3-3", HardStages.update("", listOf("14-3", "20-3")))
+        assertEquals("14-3-1,20-3-3", HardStages.update("14-3-1", listOf("14-3", "20-3")))
+        assertEquals("14-3-1,8-3-max,20-3-3",
+            HardStages.update("14-3-1,8-3-max", listOf("14-3", "8-3", "20-3", "20-3")))
+    }
+
+    @Test fun deselectingOneStageDoesNotRemoveTheOtherStageForThatStudent() {
+        assertEquals("20-3-2", HardStages.update("14-3-1,20-3-2", listOf("20-3")))
+        assertEquals("", HardStages.update("14-3-1,20-3-2", emptyList()))
+    }
+
+    @Test fun untouchedPlanPreservesFormattingAndManuallyConfiguredStages() {
+        val original = " 014-3-2，30-3-max "
+        assertEquals(listOf("14-3", "30-3"), HardStages.selected(original))
+        assertEquals(original, HardStages.update(original, HardStages.selected(original)))
+        assertEquals("30-3-max,20-3-3", HardStages.update("30-3-max", listOf("30-3", "20-3")))
+        assertEquals("manual,14-3-3", HardStages.update("manual", listOf("14-3")))
+    }
+
+    @Test fun invalidDropTablesAreRejected() {
+        for (text in listOf("""{"10006":["14-4"]}""", """{"10006":["14-3"],"10002":["14-3"]}""")) {
+            assertThrows(IllegalArgumentException::class.java) { HardStages.read(text) }
+        }
+    }
+
+    @Test fun cachedIndexesSortStagesNumericallyAndRetainUnknownStudents() {
+        val student = StudentCatalog.Student("10006", "伊织", "10006", listOf("Iori", "イオリ"), null, null)
+        val constructor = StudentCatalog::class.java.getDeclaredConstructor(List::class.java, Map::class.java)
+            .apply { isAccessible = true }
+        val catalog = constructor.newInstance(listOf(student), mapOf(
+            "10006" to listOf("14-3", "2-3"), "99999" to listOf("10-1")))
+        assertSame(student, catalog.byId["10006"])
+        assertSame(student, catalog.lessonById["10006"])
+        assertSame(student, catalog.hardStudentsByStage["14-3"])
+        assertEquals(listOf("2-3", "10-1", "14-3"), catalog.hardStudentsByStage.keys.toList())
+        assertTrue(catalog.hardStudentsByStage.containsKey("10-1"))
+        assertNull(catalog.hardStudentsByStage["10-1"])
+        assertEquals("10006", catalog.resolveLesson("Ｉｏｒｉ"))
+    }
+
+    @Test fun pickerReflectsTheExistingStageAndShowsOnlyStageNumbers() {
+        val context = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val student = StudentCatalog.Student("10006", "伊织", "10006", listOf("伊织", "Iori"),
+            ColorDrawable(Color.BLUE), StudentCatalog.AttackType.PIERCE)
+        val constructor = StudentCatalog::class.java.getDeclaredConstructor(List::class.java, Map::class.java)
+            .apply { isAccessible = true }
+        val cache = StudentCatalog::class.java.getDeclaredField("cached").apply { isAccessible = true }
+        val previous = cache.get(null)
+        try {
+            cache.set(null, constructor.newInstance(listOf(student), mapOf("10006" to listOf("14-3", "20-3"))))
+            var result: String? = null
+            StudentPicker.showHard(context, context.getString(R.string.hard_stage_picker), "14-3-1",
+                onManual = { fail("Unexpected manual fallback") }, onDone = { result = it })
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            val root = dialog.window!!.decorView
+            root.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1800, View.MeasureSpec.AT_MOST))
+            root.layout(0, 0, 900, root.measuredHeight)
+            fun View.nodes(): List<View> = listOf(this) + if (this is ViewGroup)
+                (0 until childCount).flatMap { getChildAt(it).nodes() } else emptyList()
+            val nodes = root.nodes()
+            val text = nodes.filterIsInstance<TextView>().map { it.text.toString() }
+            assertTrue(context.getString(R.string.hard_stage_count, 1) in text)
+            assertTrue("14-3" in text && "20-3" in text)
+            assertFalse("伊织" in text)
+            fun View.checked() = nodes().filterIsInstance<TextView>()
+                .any { it.visibility == View.VISIBLE && it.text == "✓" }
+            // GridView uses child.isSelected for keyboard focus, independently of the check mark.
+            assertTrue(nodes.single { it.contentDescription == "14-3，伊织" }.checked())
+            val other = nodes.single { it.contentDescription == "20-3，伊织" }
+            assertFalse(other.checked())
+            other.performClick()
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("14-3-1,20-3-3", result)
+        } finally { cache.set(null, previous) }
+    }
+
+}

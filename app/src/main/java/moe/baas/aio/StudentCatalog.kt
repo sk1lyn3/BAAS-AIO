@@ -5,13 +5,14 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.util.Log
 import org.json.JSONObject
 import java.io.File
 import java.text.Normalizer
 import java.util.Locale
 
 /** One Core-owned roster, shared by student pickers; no network or Python startup. */
-class StudentCatalog private constructor(val students: List<Student>) {
+class StudentCatalog private constructor(val students: List<Student>, hardStages: Map<String, List<String>>) {
     enum class AttackType(val key: String, val label: Int, val color: Int) {
         EXPLOSION("Explosion", R.string.attribute_burst, Color.rgb(185, 48, 52)),
         PIERCE("Pierce", R.string.attribute_pierce, Color.rgb(204, 148, 28)),
@@ -34,6 +35,10 @@ class StudentCatalog private constructor(val students: List<Student>) {
     }
     val lessonStudents = students.filter { it.id == it.lessonId }
     val lessonById = lessonStudents.associateBy { it.id }
+    val hardStudentsByStage: Map<String, Student?> = hardStages.flatMap { (id, stages) ->
+        stages.map { it to byId[id] }
+    }.toMap().toSortedMap(compareBy<String>(
+        { it.substringBefore('-').toLongOrNull() ?: Long.MAX_VALUE }, { it.substringAfter('-').toInt() }))
 
     fun resolveLesson(value: String): String? = byId[value]?.lessonId
         ?: names[normalize(value)]?.singleOrNull()
@@ -68,7 +73,14 @@ class StudentCatalog private constructor(val students: List<Student>) {
                 Student(id, row.getString("name"), row.optString("lesson_id", id),
                     names.filter { it.isNotEmpty() }, bitmap?.let { BitmapDrawable(context.resources, it) }, attackType)
             }
-            return StudentCatalog(students).also { cached = it }
+            val hardFile = File(source, "core/data/hard_stages.json")
+            val hardStages = if (!hardFile.isFile) emptyMap() else runCatching {
+                HardStages.read(hardFile.readText())
+            }.getOrElse {
+                Log.w("StudentCatalog", "Hard stage data unavailable", it)
+                emptyMap()
+            }
+            return StudentCatalog(students, hardStages).also { cached = it }
         }
     }
 }

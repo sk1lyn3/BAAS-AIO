@@ -370,4 +370,7 @@
     <string name="student_search_hint">搜索名称、别名或 ID</string>
     <string name="student_loading">正在加载学生…</string>
     <string name="student_manual_input">直接输入</string>
+    <string name="hard_stage_picker">选择困难关卡</string>
+    <string name="hard_stage_count">已选 %1$d 关</string>
+    <string name="hard_stage_search_hint">搜索学生、别名或关卡</string>
 </resources>
