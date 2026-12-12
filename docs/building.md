@@ -72,6 +72,7 @@ tools/build_apk.sh baas-core debug
 | 变量 | 作用 |
 | --- | --- |
 | `APK_OUTPUT_DIR` | 产物目录 |
+| `AIO_R8` | release 默认开启 R8。需要对照时设为 `false`。debug 始终关闭 |
 | `OCR_RUNTIME` | 已解压的 OCR runtime 目录，包含 `runtime.json` |
 | `OCR_NDK` | 编译 OCR 桥接库用的 NDK，默认 SDK 里的 27.2.12479018 |
 | `BUILD_PYTHON` | Chaquopy 构建所用的 Python，默认 `python3`；`tools/` 脚本仍直接调用 `python3` |
@@ -90,6 +91,12 @@ debug 版也认这些变量，提供了就用你的密钥签。
 - debug 版多了开发诊断入口和一些调试用的 Activity，代码在 `app/src/debug/`，还会打包自检用的截图和 OCR 参考数据。
 - debug 版用单独的图标和粉色主题，一眼就能和正式版分开。
 - 两者包名都是 `moe.baas.aio`，一台手机上只能装一个。
+
+### R8 与崩溃日志
+
+`tools/build_apk.sh` 将开启 R8 的 release 包对应的映射表保存在 `artifacts/r8/<签名后 APK 的 SHA-256>.mapping.txt.gz`，路径记录在 `build-info.json` 的 `r8Mapping` 中。请按 APK 留存对应文件，解压后可用 Retrace 还原崩溃堆栈。映射表与 APK 分开存放，当前工作流只上传 APK 产物目录。
+
+Python 按名称调用的 Android 类、Shizuku 服务入口和 JNI 构造函数在 `app/proguard-rules.pro` 中保留。改动这些接口时检查规则，并用 release 包验证任务导入、虚拟屏和 OCR。只更新 Core 内的任务和资源时通常无需修改规则。
 
 ## 构建时自动生成的文件
 

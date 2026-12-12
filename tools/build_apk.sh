@@ -76,7 +76,7 @@ export AIO_BUILD_BAAS_SHA="$baas_sha" AIO_BUILD_OCR_SHA="$ocr_sha" AIO_BUILD_BRA
 export AIO_BUILD_VERSION="$aio_version" AIO_BUILD_SDK="$android_sdk"
 export AIO_BUILD_OCR_RUNTIME=${ocr_runtime:-}
 python3 - <<'PY'
-import hashlib, json, os, pathlib, re, subprocess, zipfile
+import gzip, hashlib, json, os, pathlib, re, shutil, subprocess, zipfile
 artifact = pathlib.Path(os.environ['AIO_BUILD_ARTIFACT'])
 toolchain = pathlib.Path(os.environ['AIO_BUILD_SDK']) / 'build-tools/35.0.0'
 badging = subprocess.check_output([str(toolchain / 'aapt'), 'dump', 'badging', str(artifact)], text=True)
@@ -114,6 +114,17 @@ info = {'aioCommit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=
         'apk': artifact.name, 'bytes': artifact.stat().st_size,
         'sha256': hashlib.sha256(artifact.read_bytes()).hexdigest(),
         'baasFiles': len(manifest['files'])}
+info['r8'] = info['variant'] == 'release' and os.environ.get('AIO_R8', 'true') == 'true'
+if info['r8']:
+    # Keep each mapping tied to its exact signed APK, separate from the published APKs.
+    mapping = pathlib.Path('app/build/outputs/mapping/release/mapping.txt')
+    if not mapping.stat().st_size:
+        raise RuntimeError('R8 generated an empty mapping')
+    archive = pathlib.Path('artifacts/r8') / (info['sha256'] + '.mapping.txt.gz')
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with mapping.open('rb') as src, gzip.open(archive, 'wb', compresslevel=5) as dst:
+        shutil.copyfileobj(src, dst)
+    info['r8Mapping'] = str(archive)
 if runtime:
     info['ocrSourceCommit'] = runtime['sourceCommit']
 (artifact.parent / 'build-info.json').write_text(json.dumps(info, indent=2) + '\n')

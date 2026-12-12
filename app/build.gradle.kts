@@ -12,6 +12,11 @@ android {
     compileSdk = 35
     ndkVersion = "27.2.12479018"
 
+    buildTypes.getByName("release") {
+        isMinifyEnabled = providers.environmentVariable("AIO_R8").getOrElse("true").toBooleanStrict()
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+    }
+
     defaultConfig {
         applicationId = "moe.baas.aio"
         minSdk = 29
