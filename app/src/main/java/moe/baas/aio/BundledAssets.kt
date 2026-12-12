@@ -45,10 +45,12 @@ object BundledAssets {
                             val entry = checkNotNull(archive.getEntry(path)) { "Missing asset: $path" }
                             target.parentFile!!.mkdirs()
                             val digest = MessageDigest.getInstance("SHA-256")
+                            val expected = row.getLong(1)
+                            val bufferSize = expected.coerceIn(1L, 1L shl 16).toInt()
                             val size = DigestInputStream(archive.getInputStream(entry), digest).use { input ->
-                                target.outputStream().use { input.copyTo(it, 1 shl 16) }
+                                target.outputStream().use { input.copyTo(it, bufferSize) }
                             }
-                            check(size == row.getLong(1) && hex(digest.digest()) == row.getString(2)) {
+                            check(size == expected && hex(digest.digest()) == row.getString(2)) {
                                 "Asset verification failed: $path"
                             }
                         }
@@ -71,7 +73,8 @@ object BundledAssets {
         }
     }
 
-    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+    @OptIn(ExperimentalStdlibApi::class)
+    private fun hex(bytes: ByteArray) = bytes.toHexString()
 
     private fun write(file: File, body: (FileOutputStream) -> Unit) =
         FileOutputStream(file).use { body(it); it.fd.sync() }
