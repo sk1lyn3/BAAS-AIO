@@ -1,7 +1,12 @@
 package moe.baas.aio
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
+import android.text.TextPaint
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.BaseAdapter
@@ -48,6 +53,69 @@ data class TileItem(
  */
 object TilePicker {
     private class CoverBinding(val bind: (Int) -> Unit)
+
+    /** A recycled portrait has a fixed size. Changing the title or stripe only needs a draw,
+     * not another TextView layout and auto-size pass for every visible student. */
+    private class Portrait(context: Context) : ImageView(context) {
+        private val inset = UiTheme.dp(context, 4)
+        private val stripe = UiTheme.dp(context, 3)
+        private val fade = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.TRANSPARENT, Color.argb(225, 16, 22, 36)))
+        private val ink = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            color = Color.WHITE
+        }
+        private val sizes = (10 downTo 8).map {
+            TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, it.toFloat(), resources.displayMetrics)
+        }
+        private var item: TileItem? = null
+        private var title = ""
+        private var titleBaseline = 0f
+
+        init {
+            scaleType = ScaleType.CENTER_CROP
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+        fun bind(next: TileItem) {
+            if (item === next) return
+            item = next
+            val image = next.image
+            setImageDrawable(image?.constantState?.newDrawable(resources)?.mutate() ?: image)
+            fitTitle()
+            invalidate()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            fade.setBounds(0, h - UiTheme.dp(context, 44), w, h)
+            fitTitle()
+        }
+
+        private fun fitTitle() {
+            val label = item?.label ?: return
+            val available = (width - 2 * inset).toFloat()
+            if (available <= 0) return
+            title = label
+            for (size in sizes) {
+                ink.textSize = size
+                titleBaseline = height - inset - ink.descent()
+                if (ink.measureText(label) <= available) return
+            }
+            title = TextUtils.ellipsize(label, ink, available, TextUtils.TruncateAt.END).toString()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            fade.draw(canvas)
+            ink.color = Color.WHITE
+            canvas.drawText(title, inset.toFloat(), titleBaseline, ink)
+            item?.accentColor?.let { color ->
+                ink.color = color
+                canvas.drawRect(0f, (height - stripe).toFloat(), width.toFloat(), height.toFloat(), ink)
+            }
+        }
+    }
 
     data class Filter(val key: String?, val label: String, val color: Int? = null)
 
@@ -154,7 +222,7 @@ object TilePicker {
         }
         if (options.summary != null || head.childCount > 1) root.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
 
-        fun paint(i: Int, tile: LinearLayout, name: TextView, sub: TextView, caption: String, on: Boolean) {
+        fun paint(i: Int, tile: LinearLayout, name: TextView?, sub: TextView, caption: String, on: Boolean) {
             val dim = dimFor(i); dimmed[i] = dim
             // Disabled look: same tile, faded to 40% and greyed text; both themes stay legible.
             tile.alpha = if (dim) 0.4f else 1f
@@ -163,15 +231,17 @@ object TilePicker {
                 ?: UiTheme.background(context, UiTheme.pale, 10).also { tile.background = it }
             background.setColor(if (on) ColorUtils.setAlphaComponent(UiTheme.blue, 0x2A) else UiTheme.pale)
             background.setStroke(dp(if (on) 2 else 1), if (on) UiTheme.blue else ColorUtils.setAlphaComponent(UiTheme.muted, 0x40))
-            name.setTextColor(if (cover) Color.WHITE else if (on) UiTheme.blue else if (dim) UiTheme.muted else UiTheme.navy)
+            name?.setTextColor(if (on) UiTheme.blue else if (dim) UiTheme.muted else UiTheme.navy)
             if (cover) {
-                name.text = items[i].label
                 sub.visibility = if (on) View.VISIBLE else View.GONE
-                sub.text = order?.indexOf(i)?.plus(1)?.toString() ?: "✓"
+                if (on) {
+                    val badge = order?.indexOf(i)?.plus(1)?.toString() ?: "✓"
+                    if (sub.text != badge) sub.text = badge
+                }
             } else if (caption.isEmpty()) {
                 // Captionless tiles (e.g. dropdown lists): one line, ✓ goes after the label.
                 sub.visibility = View.GONE
-                name.text = if (on) "${items[i].label}  ✓" else items[i].label
+                name!!.text = if (on) "${items[i].label}  ✓" else items[i].label
             } else sub.text = (if (on) "✓ " else "") + caption
             // Accessibility: TalkBack reads label + caption and the selected / disabled state.
             tile.isSelected = on
@@ -184,9 +254,8 @@ object TilePicker {
         fun createTile(index: Int): LinearLayout {
             var i = index
             var item = items[i]
-            var portrait: ImageView? = null
-            var stripe: View? = null
-            val name = UiTheme.text(context, item.label, 11f).apply {
+            val portrait = if (cover) Portrait(context) else null
+            val name = if (cover) null else UiTheme.text(context, item.label, 11f).apply {
                 setTypeface(null, Typeface.BOLD); maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END
                 setLineSpacing(0f, 1.05f)
             }
@@ -209,24 +278,7 @@ object TilePicker {
                     val panel = FrameLayout(context).apply {
                         background = UiTheme.background(context, UiTheme.pale, 8); clipToOutline = true
                     }
-                    portrait = ImageView(context).apply {
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }
                     panel.addView(portrait, FrameLayout.LayoutParams(-1, -1))
-                    panel.addView(View(context).apply {
-                        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                            intArrayOf(Color.TRANSPARENT, Color.argb(225, 16, 22, 36)))
-                    }, FrameLayout.LayoutParams(-1, dp(44), Gravity.BOTTOM))
-                    name.apply {
-                        setSingleLine(true); includeFontPadding = false
-                        setAutoSizeTextTypeUniformWithConfiguration(8, 10, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-                    }
-                    panel.addView(name, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
-                        setMargins(dp(4), 0, dp(4), dp(4))
-                    })
-                    stripe = View(context)
-                    panel.addView(stripe, FrameLayout.LayoutParams(-1, dp(3), Gravity.BOTTOM))
                     sub.apply {
                         gravity = Gravity.CENTER; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
                         setPadding(dp(4), 0, dp(4), 0); minWidth = dp(22)
@@ -238,7 +290,7 @@ object TilePicker {
                     addView(panel, LinearLayout.LayoutParams(-1, -1))
                 } else {
                     item.image?.let { image ->
-                        name.gravity = Gravity.CENTER; sub.gravity = Gravity.CENTER
+                        name!!.gravity = Gravity.CENTER; sub.gravity = Gravity.CENTER
                         addView(ImageView(context).apply {
                             setImageDrawable(image.constantState?.newDrawable(context.resources)?.mutate() ?: image)
                             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -251,14 +303,23 @@ object TilePicker {
                 }
                 isClickable = true
             }
-            val repaint = { paint(i, tile, name, sub, item.caption, selected[i]) }
+            var paintedIndex = -1
+            var paintedPriority = -1
+            var paintedDim = false
+            val repaint = {
+                val priority = if (!selected[i]) 0 else (order?.indexOf(i) ?: 0) + 1
+                if (!cover || paintedIndex != i || paintedPriority != priority || paintedDim != dimFor(i)) {
+                    paint(i, tile, name, sub, item.caption, selected[i])
+                    paintedIndex = i
+                    paintedPriority = priority
+                    paintedDim = dimmed[i]
+                }
+            }
             if (cover) {
                 tile.tag = CoverBinding { next ->
                     if (painters[i] === repaint) painters[i] = null
                     i = next; item = items[i]
-                    val image = item.image
-                    portrait!!.setImageDrawable(image?.constantState?.newDrawable(context.resources)?.mutate() ?: image)
-                    stripe!!.setBackgroundColor(item.accentColor ?: Color.TRANSPARENT)
+                    portrait!!.bind(item)
                     if (tile.isAttachedToWindow) painters[i] = repaint
                     repaint()
                 }
@@ -332,11 +393,12 @@ object TilePicker {
                 visible[i] = matchesSearch && matchesCategory || options.keepSelectedVisible && selected[i]
                 visible[i] && !(options.keepSelectedVisible && selected[i])
             }
-            filtered = pinned + matches
+            val result = pinned + matches
+            val orderChanged = result != filtered
+            filtered = result
             if (covers != null) {
-                adapter.notifyDataSetChanged()
+                if (orderChanged) adapter.notifyDataSetChanged()
                 if (resetScroll) covers.setSelection(0)
-                covers.requestLayout()
             } else {
                 // Reuse small text/icon tiles while keeping their original selection indices.
                 tiles.forEach { (it.parent as? ViewGroup)?.removeView(it) }

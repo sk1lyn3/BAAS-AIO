@@ -24,6 +24,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,7 +65,9 @@ private val tagColors = mapOf(
     "通缉" to Color(0xffdc2626), "总力战" to Ui.Blue, "交流会" to Color(0xff0d9488), "演习" to Color(0xffea580c), "活动" to Color(0xffc026d3),
 )
 
-class ScheduleRowModel(val event: JSONObject, val interval: String, val tag: String? = null) {
+class ScheduleRowModel(val event: JSONObject, val interval: String, val tag: String?, time: String, state: Int) {
+    var nextText by mutableStateOf(time)
+    var nextState by mutableStateOf(state)
     val name: String = event.getString("func_name")
     val enabled get() = event.getBoolean("enabled")
 }
@@ -79,9 +83,7 @@ fun ScheduleTable(
     draggable: Boolean,
     scroll: ScrollState,
     viewport: () -> LayoutCoordinates?,
-    tick: Int,
-    nextText: (JSONObject) -> String,
-    nextColor: (JSONObject) -> Color,
+    stateColor: (Int) -> Color,
     onConfigure: (JSONObject) -> Unit,
     onRunNow: (JSONObject) -> Unit,
     onToggle: (ScheduleRowModel, Boolean) -> Unit,
@@ -116,7 +118,14 @@ fun ScheduleTable(
         var listCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
         val scope = rememberCoroutineScope()
         val density = LocalDensity.current
-        fun top(name: String): Int = order.takeWhile { it != name }.sumOf { heights[it] ?: 0 }
+        // Grow the measured prefix as rows approach the viewport. Keep measured rows for
+        // scrolling back, and reserve the minimum height of each remaining row and divider.
+        val rowHeight = with(density) { 66.dp.roundToPx() + 1.dp.roundToPx() }
+        var prepared by remember(scroll) { mutableIntStateOf(6) }
+        val needed by remember(scroll, rowHeight) {
+            derivedStateOf { (scroll.value + scroll.viewportSize) / rowHeight + 2 }
+        }
+        fun top(name: String): Int = order.takeWhile { it != name }.sumOf { heights[it] ?: rowHeight }
         fun listY(): Float = pointerRootY - (listCoords?.positionInRoot()?.y ?: 0f)
         fun move() {
             val card = dragging ?: return
@@ -166,11 +175,13 @@ fun ScheduleTable(
         }
         Box(Modifier.fillMaxWidth().onGloballyPositioned { listCoords = it }) {
             Column(Modifier.fillMaxWidth()) {
-                order.forEach { name ->
+                val count = if (dragging != null) order.size else minOf(maxOf(prepared, needed), order.size)
+                if (count > prepared) androidx.compose.runtime.SideEffect { prepared = count }
+                order.take(count).forEach { name ->
                     val row = byName[name] ?: return@forEach
                     key(name) {
                         var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-                        TaskRow(row, draggable, tick, nextText, nextColor, onConfigure, onRunNow, onToggle,
+                        TaskRow(row, draggable, stateColor, onConfigure, onRunNow, onToggle,
                             Modifier.onSizeChanged { heights[name] = it.height }
                                 .graphicsLayer { translationY = offset(name).value; alpha = if (dragging == name) .28f else 1f },
                             handle = if (!draggable) Modifier else Modifier.onGloballyPositioned { handleCoords = it }
@@ -196,6 +207,7 @@ fun ScheduleTable(
                                 })
                     }
                 }
+                if (count < order.size) Spacer(Modifier.height(with(density) { (rowHeight * (order.size - count)).toDp() }))
             }
             // Drag shadow: an opaque copy of the row under the finger.
             dragging?.let { name -> byName[name]?.let { row ->
@@ -207,7 +219,7 @@ fun ScheduleTable(
                     lift.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 600f))
                 }
                 val liftShape = RoundedCornerShape(14.dp)
-                TaskRow(row, draggable, tick, nextText, nextColor, {}, {}, { _, _ -> }, Modifier.zIndex(1f)
+                TaskRow(row, draggable, stateColor, {}, {}, { _, _ -> }, Modifier.zIndex(1f)
                     .graphicsLayer { translationY = listY() - touchInRow; val sc = 1f + .035f * lift.value; scaleX = sc; scaleY = sc }
                     .softShadow(18.dp * lift.value, liftShape, 0.30f).clip(liftShape)
                     .border(1.5.dp, Ui.Blue.copy(alpha = .55f * lift.value), liftShape))
@@ -218,8 +230,7 @@ fun ScheduleTable(
 
 @Composable
 private fun TaskRow(
-    row: ScheduleRowModel, draggable: Boolean, tick: Int,
-    nextText: (JSONObject) -> String, nextColor: (JSONObject) -> Color,
+    row: ScheduleRowModel, draggable: Boolean, stateColor: (Int) -> Color,
     onConfigure: (JSONObject) -> Unit, onRunNow: (JSONObject) -> Unit, onToggle: (ScheduleRowModel, Boolean) -> Unit,
     modifier: Modifier = Modifier, handle: Modifier = Modifier,
 ) {
@@ -228,7 +239,6 @@ private fun TaskRow(
     val title = event.getString("event_name")
     var checked by remember(event) { mutableStateOf(event.getBoolean("enabled")) }
     val fade = if (checked) 1f else .5f
-    tick
     Column(modifier.fillMaxWidth().background(Ui.Card)) {
         Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 66.dp).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             if (draggable) Box(handle.size(24.dp, 48.dp).semantics { contentDescription = context.getString(R.string.accessibility_reorder_task, title) }, contentAlignment = Alignment.Center) {
@@ -251,7 +261,7 @@ private fun TaskRow(
                     .semantics { contentDescription = context.getString(R.string.accessibility_run_task_now, title) }, contentAlignment = Alignment.Center) {
                     Icon(painterResource(R.drawable.ic_bolt), null, Modifier.size(16.dp), tint = Color(0xFFD99B12))
                 }
-                BText(nextText(event), 10.5f, nextColor(event), Modifier.width(78.dp), padding = PaddingValues(horizontal = 2.dp), maxLines = 2)
+                BText(row.nextText, 10.5f, stateColor(row.nextState), Modifier.width(78.dp), padding = PaddingValues(horizontal = 2.dp), maxLines = 2)
             }
             CompactSwitch(checked, context.getString(R.string.accessibility_enable_task, title), Modifier.size(42.dp, 44.dp)) { value ->
                 val previous = checked

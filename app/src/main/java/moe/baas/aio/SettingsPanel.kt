@@ -54,9 +54,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /** WebUI-style collapsible sections sharing one unsaved configuration draft. */
-class SettingsPanel(private val context: Context, private val profileId: String, state: Bundle? = null) {
+class SettingsPanel(private val context: Context, private val profileId: String, state: Bundle? = null,
+                    catalog: ConfigCatalog = ConfigCatalog(context)) {
     init { ManagedMode.attach(context) }
-    private val form = ConfigForm(context, profileId, state?.takeIf { it.containsKey("baseline") })
+    private val form = ConfigForm(context, profileId, state?.takeIf { it.containsKey("baseline") }, catalog)
     private val expanded = mutableStateListOf<Int>().apply { state?.getIntegerArrayList("expanded")?.let { addAll(it) } }
     private val manualPanels = mutableMapOf<String, ManualTaskPanel>()
     private val restored = state
@@ -70,9 +71,8 @@ class SettingsPanel(private val context: Context, private val profileId: String,
     /** [scrollTo] receives the y offset of [focusGroup]'s card the first time it is laid out. */
     @Composable
     fun Content(modifier: Modifier = Modifier, focusGroup: Int? = null, scrollTo: ((Int) -> Unit)? = null) {
-        LiveTask.snapshot
         val query = searchQuery.trim()
-        val matches = remember(query, form.stamp) {
+        val matches = remember(query, if (query.isEmpty()) 0 else form.stamp) {
             (0 until form.catalog.groups.length()).map { form.matchingFields(it, query) }
         }
         val other = remember(query) { form.matchingOtherFields(query) }

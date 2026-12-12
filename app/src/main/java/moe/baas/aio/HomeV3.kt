@@ -1,7 +1,8 @@
 package moe.baas.aio
 
-import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.AnimatedContent
@@ -71,6 +72,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -108,7 +110,7 @@ fun TabBar(page: HomeTab, modifier: Modifier = Modifier, onSelect: (HomeTab) -> 
     BoxWithConstraints(modifier.fillMaxWidth().height(60.dp).softShadow(10.dp, shape, 0.14f)
         .background(Ui.Card, shape).border(1.dp, Brush.verticalGradient(listOf(Ui.CardHi, Ui.Border)), shape).padding(5.dp)) {
         val cell = maxWidth / homeTabs.size
-        Box(Modifier.offset(x = cell * pos).width(cell).fillMaxHeight().padding(horizontal = 2.dp)
+        Box(Modifier.offset { IntOffset((cell * pos).roundToPx(), 0) }.width(cell).fillMaxHeight().padding(horizontal = 2.dp)
             .softShadow(6.dp, RoundedCornerShape(17.dp), 0.32f).background(Ui.primaryBrush, RoundedCornerShape(17.dp)))
         Row(Modifier.fillMaxWidth().fillMaxHeight()) {
             homeTabs.forEachIndexed { i, name ->
@@ -157,7 +159,7 @@ private fun RunningRail(modifier: Modifier) {
     val t = rememberInfiniteTransition(label = "rail")
     val x by t.animateFloat(-0.4f, 1.1f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "railX")
     BoxWithConstraints(modifier.fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = .18f))) {
-        Box(Modifier.offset(x = maxWidth * x).width(maxWidth * .35f).fillMaxHeight()
+        Box(Modifier.offset { IntOffset((maxWidth * x).roundToPx(), 0) }.width(maxWidth * .35f).fillMaxHeight()
             .background(Brush.horizontalGradient(listOf(Color.Transparent, Color.White, Color.Transparent))))
     }
 }
@@ -225,7 +227,7 @@ fun ResourceChips(chips: List<ResourceChip>, modifier: Modifier = Modifier, roll
     val available = constraints.maxWidth
     val size = remember(chips.map { it.value }, available, density) {
         listOf(11f, 10.5f, 10f, 9.5f, 9f).firstOrNull { sp ->
-            val texts = chips.sumOf { measurer.measure(it.value, textStyle(sp, Ui.Navy, FontWeight.Bold).copy(fontFeatureSettings = "tnum")).size.width }
+            val texts = chips.sumOf { measurer.measure(it.value, resourceTextStyle(sp)).size.width }
             texts + with(density) { (chrome * chips.size + gap * (chips.size - 1)).roundToPx() } <= available
         } ?: 9f
     }
@@ -238,7 +240,7 @@ fun ResourceChips(chips: List<ResourceChip>, modifier: Modifier = Modifier, roll
                     .semantics(mergeDescendants = true) { contentDescription = chip.detail }, verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(chip.icon), null, Modifier.size(20.dp, 16.dp))
                     Spacer(Modifier.width(3.dp))
-                    OdometerRoll(chip.value, size, Ui.Navy, FontWeight.Bold, intro = roll)
+                    OdometerRoll(chip.value, size, measurer, intro = roll)
                 }
                 if (chip.tip != null && LocalTabSelected.current) {
                     val tipGap = with(density) { 3.dp.roundToPx() }
@@ -262,47 +264,59 @@ fun ResourceChips(chips: List<ResourceChip>, modifier: Modifier = Modifier, roll
     }
 }
 
-/**
- * Mechanical digit-wheel intro: every digit column rolls from 9 down to its real digit (clip + translationY),
- * leftmost settles first and each column to the right a beat later, like a carry rippling through a counter.
- * Separators (',', '/', '.', 'M', 'K', '—') stay still; each digit column has the fixed width of '0', so the
- * chip never changes width while rolling. Skipped when the system "remove animations" setting is on.
- */
+/** A static value needs only one layout. Allocate wheel glyphs and an animation clock only
+ * during an explicit introduction or a numeric update, keeping the final line's exact bounds. */
 @Composable
-fun OdometerRoll(value: String, size: Float, color: Color, weight: FontWeight, intro: Boolean = true) {
-    // One renderer for every state (intro roll, settled, later updates): identical font, cell width, line box and
-    // baseline, so nothing jumps when the intro ends. The intro only decides where each wheel STARTS (9 vs its digit).
-    val style = textStyle(size, color, weight).copy(fontFeatureSettings = "tnum", platformStyle = PlatformTextStyle(includeFontPadding = false))
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val animate = remember { android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }
-    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+private fun OdometerRoll(value: String, size: Float, measurer: androidx.compose.ui.text.TextMeasurer, intro: Boolean) {
+    val style = resourceTextStyle(size)
+    val line = remember(measurer, style, value) { measurer.measure(value, style) }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val cell = remember(style) { measurer.measure("0", style).size }
-    val w = with(density) { cell.width.toDp() }; val h = with(density) { cell.height.toDp() }
-    androidx.compose.runtime.key(value.length) {
-        Row(Modifier.clearAndSetSemantics { text = AnnotatedString(value) }, verticalAlignment = Alignment.CenterVertically) {
-            var index = 0
-            value.forEach { ch ->
-                if (!ch.isDigit()) Box(Modifier.height(h), contentAlignment = Alignment.Center) { Text(ch.toString(), style = style, maxLines = 1) }
-                else {
-                    val order = index++
-                    val target = ch - '0'
-                    val pos = remember { androidx.compose.animation.core.Animatable(if (intro && animate) 9f else target.toFloat()) }
-                    var first by remember { mutableStateOf(true) }
-                    androidx.compose.runtime.LaunchedEffect(target) {
-                        if (!animate) pos.snapTo(target.toFloat())
-                        else if (first) pos.animateTo(target.toFloat(), tween(460 + order * 40, delayMillis = order * 55,
-                            easing = androidx.compose.animation.core.CubicBezierEasing(.22f, .9f, .32f, 1.12f)))
-                        else pos.animateTo(target.toFloat(), tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing))
-                        first = false
-                    }
-                    Box(Modifier.size(w, h).clipToBounds()) {
-                        Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).graphicsLayer { translationY = -pos.value * cell.height }) {
-                            for (d in 0..9) Box(Modifier.size(w, h), contentAlignment = Alignment.Center) { Text(d.toString(), style = style, maxLines = 1) }
-                        }
+    val bounds = with(density) { Modifier.size(line.size.width.toDp(), line.size.height.toDp()) }
+        .clearAndSetSemantics { text = AnnotatedString(value) }
+    var settled by remember { mutableStateOf(if (intro) null else value) }
+    val previous = settled
+    if (previous == value || (previous != null && previous.length != value.length) || value.none { it in '0'..'9' }) {
+        if (previous != value) androidx.compose.runtime.SideEffect { settled = value }
+        Box(bounds.drawBehind { drawText(line) })
+        return
+    }
+
+    // One clock per number. Drawing reads progress without invalidating composition or layout.
+    val digits = remember(measurer, style) { List(10) { measurer.measure(it.toString(), style) } }
+    val progress = remember(value) { androidx.compose.animation.core.Animatable(0f) }
+    val duration = if (previous == null) 460 + (value.count { it in '0'..'9' } - 1) * 95 else 260
+    val easing = remember { androidx.compose.animation.core.CubicBezierEasing(.22f, .9f, .32f, 1.12f) }
+    androidx.compose.runtime.LaunchedEffect(value) {
+        progress.animateTo(1f, tween(duration, easing = LinearEasing))
+        settled = value
+    }
+    Box(bounds.clipToBounds().drawBehind {
+        val fraction = progress.value
+        var order = 0
+        value.forEachIndexed { i, ch ->
+            val cell = line.getBoundingBox(i)
+            val target = ch.digitToIntOrNull()
+            if (target == null) {
+                clipRect(left = cell.left, right = cell.right) { drawText(line) }
+            } else {
+                val start = if (previous == null) 9 else previous[i].digitToIntOrNull() ?: target
+                val phase = if (previous == null)
+                    easing.transform(((fraction * duration - order * 55) / (460 + order * 40)).coerceIn(0f, 1f))
+                else androidx.compose.animation.core.FastOutSlowInEasing.transform(fraction)
+                order++
+                val position = (start + (target - start) * phase).coerceIn(0f, 9f)
+                val first = position.toInt()
+                for (digit in first..minOf(first + 1, 9)) {
+                    val top = (digit - position) * line.size.height
+                    if (top < line.size.height) {
+                        val glyph = digits[digit]
+                        drawText(glyph, topLeft = Offset(cell.center.x - glyph.size.width / 2f, top))
                     }
                 }
             }
         }
-    }
+    })
 }
+
+private fun resourceTextStyle(size: Float) = textStyle(size, Ui.Navy, FontWeight.Bold)
+    .copy(fontFeatureSettings = "tnum", platformStyle = PlatformTextStyle(includeFontPadding = false))

@@ -96,6 +96,33 @@ class ResourcesRenderTest {
 @Config(sdk = [34])
 class ResourcesTransitionTest {
     @get:Rule val rule = createEmptyComposeRule()
+    @Test fun firstVisitUsesPrefetchedValuesAndKeepsLastScanDuringWrite() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val profile = ProfileStore(ctx).selected()
+        val file = File(profile.path, "config.json")
+        val config = JSONObject(file.readText()).put("pyroxene",
+            JSONObject().put("count", 24680).put("time", System.currentTimeMillis() / 1000.0))
+        file.writeText(config.toString())
+        ManagedMode.select(profile.id, true)
+        ActivityScenario.launch(HomeActivity::class.java).use { scenario ->
+            val field = HomeActivity::class.java.getDeclaredField("resourceState").apply { isAccessible = true }
+            val switch = HomeActivity::class.java.getDeclaredMethod("switchPage", HomeTab::class.java).apply { isAccessible = true }
+            rule.waitUntil(5000) {
+                var ready = false
+                scenario.onActivity { ready = (field.get(it) as Map<*, *>).containsKey(profile.id) }
+                ready
+            }
+            // Simulate the writer truncating config.json between the warm-up and the first poll.
+            file.writeText("{")
+            scenario.onActivity { switch.invoke(it, HomeTab.MANAGED) }
+            rule.waitForIdle()
+            assertEquals(1, rule.onAllNodesWithText("24,680").fetchSemanticsNodes().size)
+            file.writeText(config.put("pyroxene", JSONObject().put("count", 12345).put("time", 1)).toString())
+            scenario.onActivity { LiveTask.tick++ }
+            rule.waitUntil(5000) { rule.onAllNodesWithText("12,345").fetchSemanticsNodes().isNotEmpty() }
+        }
+    }
+
     @Test fun noPlaceholderFlashWhenLeavingManaged() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val store = ProfileStore(ctx); val sel = store.selected()
@@ -137,7 +164,10 @@ class ResourcesTransitionTest {
                 s.onActivity { switch.invoke(it, tab) }
                 for (t in 0 until 8) { rule.mainClock.advanceTimeBy(40)
                     s.onActivity { a -> assertEquals("$p frame $t: intro armed", 0, (HomeActivity::class.java.getDeclaredField("resourceRoll").apply { isAccessible = true }.get(a) as Map<*, *>).size) }
-                    if ((tab == HomeTab.MANAGED && t >= 1) || (tab == HomeTab.HOME && t < 5)) assertEquals("$p frame $t", 1, rule.onAllNodesWithText("24,680").fetchSemanticsNodes().size) }
+                    // Hidden tabs clear accessibility semantics immediately after the switch.
+                    if (t >= 1) assertEquals("$p frame $t", if (tab == HomeTab.MANAGED) 1 else 0,
+                        rule.onAllNodesWithText("24,680").fetchSemanticsNodes().size)
+                }
                 rule.mainClock.advanceTimeBy(600)
             }
             // Toggle off -> on: the intro plays (digits split into wheels), then settles back to the whole value.

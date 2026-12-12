@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Rule
@@ -73,16 +74,14 @@ class ScheduleEchoTest {
         }
     }
 
-    /** Laid-out nodes only (a node being disposed can linger with zero bounds for a frame). */
-    private fun shown(text: String) = rule.onAllNodesWithText(text).fetchSemanticsNodes().count { it.boundsInRoot.width > 0f }
-
     @Test fun deleteResetTimeEchoes() {
         open().use {
-            val before = shown("删除")
-            org.junit.Assume.assumeTrue(before > 0)
-            rule.onAllNodesWithText("删除")[0].performClick()
+            // The reset row starts below the fold on smaller test screens.
+            val buttons = rule.onAllNodesWithText("删除")
+            val before = buttons.fetchSemanticsNodes().size
+            buttons[0].performScrollTo().performClick()
             rule.waitForIdle()
-            org.junit.Assert.assertEquals(before - 1, shown("删除"))
+            buttons.assertCountEquals(before - 1)
         }
     }
 }

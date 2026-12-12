@@ -74,18 +74,10 @@ class ProfileStore(private val context: Context) {
     private val root = File(context.filesDir, "profiles")
     private val preferences = context.getSharedPreferences("profiles", Context.MODE_PRIVATE)
 
-    fun initialize() {
+    fun initialize(): List<Profile> {
         root.mkdirs()
-        val existing = list()
-        if (existing.isNotEmpty()) {
-            // Server identity belongs to profile metadata. Core may rewrite config.json in place.
-            existing.forEach { profile ->
-                val file = File(profile.path, "profile.json")
-                val metadata = JSONObject(file.readText())
-                if (!metadata.has("server")) write(file, metadata.put("server", profile.server).toString(2))
-            }
-            return
-        }
+        val existing = readProfiles(migrate = true)
+        if (existing.isNotEmpty()) return existing
         val legacy = File(context.filesDir, "daily-JP_Phone")
         val template = JSONObject(CoreData.read(context, "profile-defaults.json"))
         val config = if (File(legacy, "config.json").exists()) JSONObject(File(legacy, "config.json").readText()) else template.getJSONObject("config")
@@ -93,19 +85,26 @@ class ProfileStore(private val context: Context) {
         val profile = create(if (legacy.exists()) "JP_Phone" else "default", config, events)
         template.optJSONArray("switch")?.let { write(File(profile.path, "switch.json"), it.toString(2)) }
         select(profile.id)
+        return listOf(profile)
     }
-    fun list(): List<Profile> = root.listFiles().orEmpty().filter { it.isDirectory && File(it, "profile.json").isFile }
+    fun list(): List<Profile> = readProfiles(migrate = false)
+    private fun readProfiles(migrate: Boolean): List<Profile> = root.listFiles().orEmpty().filter { it.isDirectory && File(it, "profile.json").isFile }
         .map { dir ->
             val metadata = JSONObject(File(dir, "profile.json").readText())
             val server = metadata.optString("server").ifBlank {
                 JSONObject(File(dir, "config.json").readText()).optString("server", "日服")
             }
+            // Only initialization migrates legacy metadata. Core can rewrite config.json in place.
+            if (migrate && !metadata.has("server")) {
+                write(File(dir, "profile.json"), metadata.put("server", server).toString(2))
+            }
             Profile(dir.name, metadata.getString("name"), server, dir)
         }.sortedBy { it.name }
     fun get(id: String): Profile = list().firstOrNull { it.id == id } ?: error("Configuration not found")
-    fun selected(): Profile {
-        initialize()
-        return list().firstOrNull { it.id == preferences.getString("selected", null) } ?: list().first().also { select(it.id) }
+    fun selected(): Profile = selected(initialize())
+    internal fun selected(profiles: List<Profile>): Profile {
+        val id = preferences.getString("selected", null)
+        return profiles.firstOrNull { it.id == id } ?: profiles.first().also { select(it.id) }
     }
     fun select(id: String) { get(id); preferences.edit().putString("selected", id).apply() }
     fun events(profile: Profile): JSONArray {
@@ -122,9 +121,9 @@ class ProfileStore(private val context: Context) {
         } finally { unlockEvents() }
     }
     data class ConfigSnapshot(val raw: String, val values: JSONObject)
-    fun config(id: String): ConfigSnapshot {
+    fun config(id: String, catalog: ConfigCatalog = ConfigCatalog(context)): ConfigSnapshot {
         val raw = File(get(id).path, "config.json").readText()
-        val values = JSONObject(ConfigCatalog(context).defaults.toString())
+        val values = JSONObject(catalog.defaults.toString())
         val overrides = JSONObject(raw)
         overrides.keys().forEach { key -> values.put(key, overrides.get(key)) }
         return ConfigSnapshot(raw, values)

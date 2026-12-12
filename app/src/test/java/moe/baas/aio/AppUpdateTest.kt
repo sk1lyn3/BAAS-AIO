@@ -15,6 +15,16 @@ class AppUpdateTest {
         .put("tag_name", tag).put("body", "Release notes")
         .put("draft", false).put("prerelease", prerelease).toString()
 
+    @Test fun startupOnlyChecksPendingCore() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val root = CoreUpdater.root(context)
+        val state = JSONObject().put("active", "external")
+        for (pending in listOf(null, "", "new-core", null)) {
+            CoreBundle.writeState(root, state.put("pending", pending ?: JSONObject.NULL))
+            assertEquals(!pending.isNullOrEmpty(), CoreUpdater.needsStartupCheck(context))
+        }
+    }
+
     @Test fun comparesVersionComponentsNumerically() {
         assertEquals("v1.3.10", CoreUpdater.appUpdate(release("v1.3.10"), "1.3.9")?.tag)
         assertEquals("v1.4.0", CoreUpdater.appUpdate(release("v1.4.0"), "1.3.99")?.tag)

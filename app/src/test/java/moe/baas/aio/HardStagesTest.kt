@@ -2,11 +2,15 @@ package moe.baas.aio
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 import org.robolectric.Robolectric
 import org.robolectric.Shadows
@@ -89,7 +93,17 @@ class HardStagesTest {
             val nodes = root.nodes()
             val text = nodes.filterIsInstance<TextView>().map { it.text.toString() }
             assertTrue(context.getString(R.string.hard_stage_count, 1) in text)
-            assertTrue("14-3" in text && "20-3" in text)
+            // Stage labels are painted on the portrait. Verify the actual drawing calls, separately
+            // from the accessibility descriptions, which also contain the student's name.
+            val titles = mutableListOf<String>()
+            val canvas = object : Canvas(Bitmap.createBitmap(300, 400, Bitmap.Config.ARGB_8888)) {
+                override fun drawText(text: String, x: Float, y: Float, paint: Paint) {
+                    titles.add(text)
+                    super.drawText(text, x, y, paint)
+                }
+            }
+            nodes.filterIsInstance<ImageView>().forEach { it.draw(canvas) }
+            assertEquals(listOf("14-3", "20-3"), titles)
             assertFalse("伊织" in text)
             fun View.checked() = nodes().filterIsInstance<TextView>()
                 .any { it.visibility == View.VISIBLE && it.text == "✓" }

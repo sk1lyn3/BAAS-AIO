@@ -40,10 +40,10 @@ import org.json.JSONObject
 
 /** Shared draft and native parameter controls for inline and standalone settings (Compose rendering). */
 class ConfigForm(private val context: Context, val profileId: String, state: Bundle? = null,
+                 val catalog: ConfigCatalog = ConfigCatalog(context),
                  private val changed: () -> Unit = {}) {
     private val store = ProfileStore(context)
-    val catalog = ConfigCatalog(context)
-    private var baseline = if (state == null) store.config(profileId) else
+    private var baseline = if (state == null) store.config(profileId, catalog) else
         ProfileStore.ConfigSnapshot(state.getString("baseline")!!, JSONObject(state.getString("original")!!))
     private var draft = JSONObject(state?.getString("draft") ?: baseline.values.toString())
     /** Incremented whenever the original implementation would re-render the field views. */
@@ -62,7 +62,10 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
     private fun text(value: String, size: Float = 13f) = UiTheme.text(context, value, size)
     val valid get() = numberTexts.all { (key, text) -> numberRules[key]?.valid(text) != false }
     // The draft is a JSONObject: count/dirty observers need the stamp as well as its value.
-    val changeCount: Int get() { stamp; return changes().length() }
+    val changeCount by androidx.compose.runtime.derivedStateOf {
+        stamp
+        changes().length()
+    }
     val dirty get() = changeCount > 0 || !valid
     private fun redraw() {
         numberTexts.clear(); renders++; stamp++
@@ -72,13 +75,13 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
         if (editable != canEdit) { editable = canEdit; stamp++; changed() }
     }
     fun reloadIfClean() {
-        if (!dirty) { baseline = store.config(profileId); draft = JSONObject(baseline.values.toString()); redraw() }
+        if (!dirty) { baseline = store.config(profileId, catalog); draft = JSONObject(baseline.values.toString()); redraw() }
     }
     fun reset() { draft = JSONObject(baseline.values.toString()); redraw() }
     fun save() {
         check(valid) { context.getString(R.string.input_check_numbers) }
         store.saveConfig(profileId, baseline, changes())
-        baseline = store.config(profileId); draft = JSONObject(baseline.values.toString()); redraw()
+        baseline = store.config(profileId, catalog); draft = JSONObject(baseline.values.toString()); redraw()
     }
     fun saveState() = Bundle().apply {
         putString("profileId", profileId); putString("baseline", baseline.raw)
@@ -180,6 +183,15 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
 
     @Composable
     private fun Line(field: JSONObject, key: String, value: Any, active: Boolean) {
+        // Begin decoding only when an editable picker field is actually shown.
+        if (!active && (key == "lesson_favorStudent" || key == "hardPriority") && LocalTabSelected.current) {
+            androidx.compose.runtime.LaunchedEffect(key) {
+                if (StudentCatalog.loaded() == null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    // The dialog owns error reporting and the manual fallback.
+                    runCatching { StudentCatalog.load(context.applicationContext) }
+                }
+            }
+        }
         val label = field.getString("label")
         val fieldAlpha = if (active) .55f else 1f
         val locked = field.optBoolean("readOnly")

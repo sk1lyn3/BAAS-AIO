@@ -189,7 +189,9 @@ object CoreUpdater {
         CoreBundle.restoreBundled(root)
     }
 
-    fun needsStartupCheck(context: Context) = !restartRequired && status(context).pending
+    // The pending flag lives in state.json. Leave the full file manifest to reconciliation.
+    fun needsStartupCheck(context: Context) = !restartRequired &&
+        CoreBundle.id(CoreBundle.readState(root(context)), "pending") != null
 
     /** Shared with task startup so both paths settle on the same Python core before reading its data. */
     fun prepare(context: Context) {

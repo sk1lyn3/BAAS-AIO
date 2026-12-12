@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -313,7 +314,7 @@ fun CompactSwitch(checked: Boolean, label: String, modifier: Modifier = Modifier
         val shape = RoundedCornerShape(10.dp)
         Box(Modifier.size(36.dp, 20.dp).clip(shape).background(Ui.Border)) {
             Box(Modifier.matchParentSize().graphicsLayer { alpha = progress.coerceIn(0f, 1f) }.background(Ui.primaryBrush))
-            Box(Modifier.align(Alignment.CenterStart).offset(x = 2.dp + 16.dp * progress).size(16.dp)
+            Box(Modifier.align(Alignment.CenterStart).offset { IntOffset((2.dp + 16.dp * progress).roundToPx(), 0) }.size(16.dp)
                 .shadow(2.dp, CircleShape).background(Color.White, CircleShape))
         }
     }
@@ -337,7 +338,7 @@ fun Segments(labels: List<String>, selected: Int, modifier: Modifier = Modifier,
         val pos by animateFloatAsState(selected.toFloat(), spring(dampingRatio = 0.75f, stiffness = 600f), label = "seg")
         androidx.compose.foundation.layout.BoxWithConstraints(modifier.background(Ui.Card, outer).border(1.dp, Ui.Border, outer).clip(outer).padding(3.dp)) {
             val cell = maxWidth / labels.size
-            Box(Modifier.offset(x = cell * pos).width(cell).height(height - 6.dp).softShadow(3.dp, RoundedCornerShape(9.dp), 0.25f)
+            Box(Modifier.offset { IntOffset((cell * pos).roundToPx(), 0) }.width(cell).height(height - 6.dp).softShadow(3.dp, RoundedCornerShape(9.dp), 0.25f)
                 .background(Ui.primaryBrush, RoundedCornerShape(9.dp)))
             Row(Modifier.fillMaxWidth()) {
                 labels.forEachIndexed { index, label ->

@@ -40,6 +40,35 @@ class TabKeepAliveTest {
         }
     }
 
+    @Test fun firstDisplayLeavesUnvisitedPagesUnbuilt() {
+        val activity = Robolectric.buildActivity(HomeActivity::class.java).setup()
+        try {
+            val home = activity.get()
+            settle()
+            val panels = HomeActivity::class.java.getDeclaredField("settingsPanels")
+                .apply { isAccessible = true }.get(home) as Map<*, *>
+            val rows = HomeActivity::class.java.getDeclaredMethod("getScheduleRows")
+                .apply { isAccessible = true }
+            val switch = HomeActivity::class.java.getDeclaredMethod("switchPage", HomeTab::class.java)
+                .apply { isAccessible = true }
+            assertTrue(panels.isEmpty())
+            assertTrue((rows.invoke(home) as List<*>).isEmpty())
+            switch.invoke(home, HomeTab.SCHEDULE)
+            settle()
+            val first = rows.invoke(home) as List<*>
+            assertTrue(first.isNotEmpty())
+            assertTrue(panels.isEmpty())
+            switch.invoke(home, HomeTab.SETTINGS)
+            settle()
+            assertEquals(1, panels.size)
+            switch.invoke(home, HomeTab.SCHEDULE)
+            settle()
+            org.junit.Assert.assertSame(first, rows.invoke(home))
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
     @Test fun visitedTabSurvivesRoundTripWithoutBlank() {
         ProfileStore(ctx).initialize()
         TaskRuntime.publish("idle", "test")
