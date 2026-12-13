@@ -85,8 +85,8 @@ def main():
         path = source / "config/JP_Phone" / name
         return json.loads(path.read_text()) if path.exists() else json.loads(defaults[fallback])
     phone = sample("config.json", "DEFAULT_CONFIG"); phone["server"] = "日服"
-    excluded = {"program_address", "adbIP", "adbPort", "hotkey_run", "push_json", "push_serverchan", "push_feishu", "push_wecom", "open_emulator_stat", "autostart", "then"}
-    config = {key: value for key, value in phone.items() if key not in excluded}
+    excluded = {"program_address", "adbIP", "adbPort", "hotkey_run", "open_emulator_stat", "autostart", "then"}
+    config = {key: value for key, value in phone.items() if key not in excluded and not key.startswith("push_")}
     events = sample("event.json", "EVENT_DEFAULT_CONFIG"); layout = sample("switch.json", "SWITCH_DEFAULT_CONFIG")
     (output / "profile-template.json").write_text(json.dumps({"config": config, "events": events, "switch": layout}, ensure_ascii=False))
     static = source / "config/static.json"
