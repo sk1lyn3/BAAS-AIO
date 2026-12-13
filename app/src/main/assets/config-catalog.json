@@ -1018,6 +1018,7 @@
   "group": {"tag": "社团"},
   "collect_reward": {"tag": "奖励"},
   "mail": {"tag": "邮箱"},
-  "friend": {"group": "好友清理"}
+  "friend": {"group": "好友清理"},
+  "event_recap_story": {"tag": "剧情"}
 }
 }
