@@ -6,7 +6,9 @@ import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -34,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -42,9 +45,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -92,11 +95,10 @@ fun LogLevels(level: Int, modifier: Modifier = Modifier, change: (Int) -> Unit) 
 
 /** LogOutput + UiLogs: throttled (200ms) rendering, follow-to-bottom, report fallback. */
 class LogModel {
-    var text by mutableStateOf<AnnotatedString>(AnnotatedString(""))
+    data class Block(val first: JSONObject?, val text: AnnotatedString)
+    var blocks by mutableStateOf<List<Block>>(emptyList())
         private set
     var count by mutableStateOf("")
-        private set
-    var renders by mutableLongStateOf(0)
         private set
     private var rendered: Triple<String, String, Int>? = null
     private var lastRenderAt = 0L
@@ -147,11 +149,11 @@ class LogModel {
                     }
                     TaskLog.Window(tail.toList(), sequence, base.generation)
                 }
-                val result = withContext(Dispatchers.Default) { render(JSONArray(loaded.entries), emptyText) }
+                val result = withContext(Dispatchers.Default) { render(loaded.entries, emptyText) }
                 if (latest.second != search || latest.third != filter) return@collect
                 window = loaded; windowFilter = search to filter
-                count = context.getString(R.string.log_window_count, result.second)
-                if (text != result.first) { text = result.first; renders++ }
+                count = context.getString(R.string.log_window_count, loaded.entries.size)
+                blocks = result
                 rendered = request
                 lastRenderAt = SystemClock.uptimeMillis()
             }
@@ -161,20 +163,25 @@ class LogModel {
     companion object {
         private val labels = arrayOf("LOG", "INFO", "WARNING", "ERROR", "CRITICAL")
         private val colors = listOf(Ui.Muted, Color(0xFF60A5FA), Color(0xFFF59E0B), Color(0xFFF87171), Color(0xFFC084FC))
-        private fun render(entries: JSONArray, emptyText: String): Pair<AnnotatedString, Int> {
-            var count = 0
-            val output = buildAnnotatedString {
-                for (i in 0 until entries.length()) {
-                    val entry = entries.optJSONObject(i) ?: continue
-                    val level = entry.optInt("level", 1).coerceIn(0, 4)
-                    val message = entry.optString("message")
-                    if (count++ > 0) append("\n")
-                    withStyle(SpanStyle(color = colors[level])) { append("[${labels[level]}] ") }
-                    append(message)
+        // Anchor boundaries to sequence numbers so a sliding window keeps its middle blocks.
+        private const val BLOCK_SIZE = 20
+        private fun render(entries: List<JSONObject>, emptyText: String): List<Block> {
+            if (entries.isEmpty()) return listOf(Block(null, AnnotatedString(emptyText)))
+            val blocks = mutableListOf<Block>()
+            var start = 0
+            var text = AnnotatedString.Builder()
+            entries.forEachIndexed { i, entry ->
+                val level = entry.optInt("level", 1).coerceIn(0, 4)
+                text.withStyle(SpanStyle(color = colors[level])) { append("[${labels[level]}] ") }
+                text.append(entry.optString("message"))
+                if (i < entries.lastIndex) text.append('\n')
+                if (i == entries.lastIndex || entry.optLong("sequence", i + 1L) % BLOCK_SIZE == 0L) {
+                    blocks.add(Block(entries[start], text.toAnnotatedString()))
+                    start = i + 1
+                    text = AnnotatedString.Builder()
                 }
             }
-            val text = if (output.isEmpty()) AnnotatedString(emptyText) else output
-            return text to count
+            return blocks
         }
     }
 }
@@ -214,7 +221,7 @@ fun LogExportButton(modifier: Modifier = Modifier) {
 fun LogOutput(model: LogModel, follows: Boolean, padding: Dp, modifier: Modifier = Modifier) {
     // Start at the bottom when following, so reopening the tab never shows the top first.
     val scroll = rememberScrollState(if (follows) Int.MAX_VALUE else 0)
-    LaunchedEffect(model.renders, follows) {
+    LaunchedEffect(model.blocks, follows) {
         if (!follows) return@LaunchedEffect
         withFrameNanos { }
         scroll.scrollTo(scroll.maxValue)
@@ -222,8 +229,21 @@ fun LogOutput(model: LogModel, follows: Boolean, padding: Dp, modifier: Modifier
     Box(modifier.softShadow(6.dp, RoundedCornerShape(16.dp), 0.18f).background(Color(if (Ui.night) 0xFF060C17 else 0xFF0F172A), RoundedCornerShape(16.dp))
         .border(1.dp, Ui.Border.copy(alpha = if (Ui.night) 1f else 0f), RoundedCornerShape(16.dp)).padding(padding).fadingScrollbar(scroll).verticalScroll(scroll)) {
         SelectionContainer {
-            androidx.compose.material3.Text(model.text, Modifier.fillMaxWidth(),
-                style = textStyle(12f, Color(0xFFCBD5E1), family = FontFamily.Monospace).copy(lineHeight = 19.2.sp))
+            val style = remember { textStyle(12f, Color(0xFFCBD5E1), family = FontFamily.Monospace).copy(lineHeight = 19.2.sp) }
+            // Preserve the newline for copying. Its trailing blank line uses font metrics,
+            // so subtract only the space beyond a regular line of text.
+            val measurer = rememberTextMeasurer(cacheSize = 0)
+            val density = LocalDensity.current
+            val overlap = remember(measurer, density) {
+                val sample = measurer.measure("x\nx\n", style)
+                val advance = sample.getLineBaseline(1) - sample.getLineBaseline(0)
+                with(density) { (sample.size.height - 2 * advance).toDp() }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(-overlap)) {
+                model.blocks.forEach { block ->
+                    key(block.first) { androidx.compose.material3.Text(block.text, Modifier.fillMaxWidth(), style = style) }
+                }
+            }
         }
     }
 }
