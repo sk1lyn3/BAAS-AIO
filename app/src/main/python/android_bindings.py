@@ -9,11 +9,17 @@ import requests
 from java import jclass
 
 
-def local_ocr(base_url):
+def local_ocr(base_url, logger=None):
     """Use the original BAAS OCR API with an already running local service."""
     import json as json_module
     from core.ocr.baas_ocr_client.Client import BaasOcrClient
     from core.ocr.ocr import Baas_ocr
+
+    if logger is None:
+        # Standalone probes run without a task and use both generations of the OCR log API.
+        def quiet(*args, **kwargs):
+            pass
+        logger = SimpleNamespace(info=quiet, warning=quiet, error=quiet, section=quiet, kv=quiet)
 
     class LocalClient(BaasOcrClient):
         # Fail fast on connect; allow slow model load / recognition without hanging stop.
@@ -82,7 +88,7 @@ def local_ocr(base_url):
     class LocalOcr(Baas_ocr):
         def __init__(self):
             self.client = LocalClient()
-            self.logger = SimpleNamespace(info=lambda *args: None, error=lambda *args: None)
+            self.logger = logger
 
     return LocalOcr()
 
@@ -94,7 +100,7 @@ class AndroidOcr:
         self.root = Path(files_dir) / "workflow-ocr"
         self.running = False
 
-    def start(self, languages=None):
+    def start(self, languages=None, *, logger=None):
         if self.running:
             return self.ocr
         with socket.socket() as temporary:
@@ -108,7 +114,7 @@ class AndroidOcr:
         self.info = str(self.native.start(str(self.root)))
         self.running = True
         base = f"http://127.0.0.1:{port}"
-        self.ocr = local_ocr(base)
+        self.ocr = local_ocr(base, logger=logger)
         deadline = time.monotonic() + 10
         while True:
             try:

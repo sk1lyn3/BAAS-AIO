@@ -113,7 +113,7 @@ def run(files_dir, native, bridge=None):
         ocr.client.release_all().raise_for_status()
         ocr.init_model(["ja-jp"], num_thread=2)
         multi_image = ocr.get_area_img(frame, expected["multiline"]["region"])
-        actual = json.loads(ocr.ocr("ja-jp", origin_image=multi_image, pass_method=1, ret_options=7))
+        actual = ocr.ocr("ja-jp", origin_image=multi_image, pass_method=1, ret_options=7)
         reference_lines = expected["multiline"]["raw"]["text_list"]
         assert [x["text"] for x in actual["text_list"]] == [x["text"] for x in reference_lines], actual
         for actual_line, reference_line in zip(actual["text_list"], reference_lines):

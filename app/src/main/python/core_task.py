@@ -263,7 +263,7 @@ def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile
                     progress({"phase": "restoring", "profile": profile_path,
                               "currentTask": activity, "tasks": report["tasks"]})
                     bridge.reconnect()
-                    self.ocr = ocr.start([self.ocr_language])
+                    self.ocr = ocr.start([self.ocr_language], logger=self.logger)
                     self.active = True
                     report.setdefault("ocrSessions", []).append(ocr.info)
                     del report["ocrSessions"][:-20]
