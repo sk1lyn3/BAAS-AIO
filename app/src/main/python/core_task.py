@@ -9,7 +9,7 @@ import traceback
 from types import SimpleNamespace
 
 from java import jclass
-from companion_device import CompanionDevice
+from companion_device import CompanionCommandException, CompanionDevice
 from core_loader import prepare
 from android_bindings import AndroidOcr, bind_schedule_file, bind_task_progress
 from failure_logs import append_workflow_log
@@ -175,8 +175,31 @@ def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile
         class AndroidBaas(Baas_thread):
             active = False
             current = None
+            home_rechecks = 0
+
             def recognition_time(self):
                 return task_time()
+
+            def to_main_page(self, skip_first_screenshot=False):
+                self.home_rechecks = 2
+                try:
+                    return super().to_main_page(skip_first_screenshot)
+                finally:
+                    self.home_rechecks = 0
+
+            def click(self, x, y, count=1, *args, **kwargs):
+                try:
+                    return super().click(x, y, count, *args, **kwargs)
+                except CompanionCommandException as error:
+                    # Home navigation observes the screen after each tap. Keep its
+                    # timeout and duplicate suppression, and never replay coordinates.
+                    if (not self.home_rechecks or count != 1 or not self.flag_run
+                            or threading.current_thread() != worker
+                            or not device.recheck_rejected_down(error, self.package_name)):
+                        raise
+                    self.home_rechecks -= 1
+                    device.frame_generation = None
+                    output(2, "返回主页时按下被系统拒绝，等待新画面重新识别")
 
             def init_config(self):
                 ok = super().init_config()

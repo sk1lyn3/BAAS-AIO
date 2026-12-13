@@ -43,16 +43,33 @@ class CompanionDevice:
                 if (cmd != "click" or attempt == 2 or failure.get("delivery") != "not_sent"
                         or failure.get("retryable") is not True):
                     raise
-                state = self.command("status")
-                if state["displayId"] != self.display_id or not state["state"]["alive"]:
-                    raise RuntimeError("Click recovery aborted: display session changed") from error
-                if self.active_package and self.app_current()["package"] != self.active_package:
-                    raise RuntimeError("Click recovery aborted: target game is not in foreground") from error
+                self._check_click_target(self.active_package)
                 time.sleep(.3)
-        with self.state_lock:
-            self.completed_ns = result["completedNs"]
-            self.dirty = True
+        self._require_new_frame(result["completedNs"])
         return result
+
+    def _check_click_target(self, package):
+        state = self.command("status")
+        if state["displayId"] != self.display_id or not state["state"]["alive"]:
+            raise RuntimeError("Click recovery aborted: display session changed")
+        if package and self.app_current()["package"] != package:
+            raise RuntimeError("Click recovery aborted: target game is not in foreground")
+
+    def _require_new_frame(self, completed_ns):
+        with self.state_lock:
+            self.completed_ns = completed_ns
+            self.dirty = True
+
+    def recheck_rejected_down(self, error, package):
+        failure = json.loads(str(error.getReplyJson()))
+        completed_ns = failure.get("completedNs")
+        if (failure.get("cmd") != "click" or failure.get("delivery") != "unknown"
+                or failure.get("downRejected") is not True or not package
+                or type(completed_ns) is not int or completed_ns <= 0):
+            return False
+        self._check_click_target(package)
+        self._require_new_frame(completed_ns)
+        return True
 
     def app_current(self):
         return {"package": str(self.bridge.currentPackage())}

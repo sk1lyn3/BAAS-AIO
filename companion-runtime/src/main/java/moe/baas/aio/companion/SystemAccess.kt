@@ -23,8 +23,11 @@ object SystemAccess {
     const val DISPLAY_NONE = -1
     private const val INJECT_ASYNC = 0
     private const val INJECT_WAIT_FOR_FINISH = 2
-    private val injectionError = ThreadLocal<String>()
-    internal fun lastInjectionError() = injectionError.get() ?: "Unknown injection failure"
+    private val cancelFlags = if (android.os.Build.VERSION.SDK_INT >= 33) MotionEvent.FLAG_CANCELED else 0
+
+    internal data class InjectionFailure(val message: String, val downRejected: Boolean = false)
+    private val injectionError = ThreadLocal<InjectionFailure>()
+    internal fun lastInjectionError() = injectionError.get()
 
     private var systemContext: Context? = null
     private var injectInputEventMethod: Method? = null
@@ -172,13 +175,21 @@ object SystemAccess {
             if (!released) {
                 // A failed result does not prove DOWN was undelivered. Cancel, never replay it.
                 val failure = lastInjectionError()
-                val cancel = motion(now, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, x, y)
-                try { inject(cancel, displayId, INJECT_ASYNC) }
-                finally { cancel.recycle(); injectionError.set(failure) }
+                try { cancelTouch(down, displayId, INJECT_ASYNC) }
+                finally { injectionError.set(failure) }
             }
             down.recycle()
             up?.recycle()
         }
+    }
+
+    internal fun cancelTouch(last: MotionEvent, displayId: Int, mode: Int = INJECT_WAIT_FOR_FINISH) {
+        val properties = Array(last.pointerCount) { MotionEvent.PointerProperties().also { p -> last.getPointerProperties(it, p) } }
+        val coords = Array(last.pointerCount) { MotionEvent.PointerCoords().also { p -> last.getPointerCoords(it, p) } }
+        val cancel = MotionEvent.obtain(last.downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL,
+            last.pointerCount, properties, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, cancelFlags)
+        try { inject(cancel, displayId, mode) }
+        finally { cancel.recycle() }
     }
 
     fun swipe(displayId: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): Boolean {
@@ -264,7 +275,8 @@ object SystemAccess {
             }
         }
         val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, count,
-            properties, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            properties, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN,
+            if (action == MotionEvent.ACTION_CANCEL) cancelFlags else 0)
         try { return inject(event, displayId, INJECT_WAIT_FOR_FINISH) }
         finally { event.recycle() }
     }
@@ -280,7 +292,7 @@ object SystemAccess {
         val action = if (event is MotionEvent) MotionEvent.actionToString(event.action) else "key"
         val detail = "display=$displayId action=$action mode=$mode"
         if (displayId == DISPLAY_NONE) {
-            injectionError.set("No display: $detail")
+            injectionError.set(InjectionFailure("No display: $detail"))
             return false
         }
         return try {
@@ -292,11 +304,14 @@ object SystemAccess {
                 .also { injectInputEventMethod = it }
             val manager = context().getSystemService(Context.INPUT_SERVICE) as InputManager
             (injectInput.invoke(manager, event, mode) as Boolean).also { accepted ->
-                if (!accepted) injectionError.set("Android rejected injection (delivery unknown): $detail")
+                if (!accepted) injectionError.set(InjectionFailure(
+                    "Android rejected injection (delivery unknown): $detail",
+                    downRejected = event is MotionEvent && event.actionMasked == MotionEvent.ACTION_DOWN
+                ))
             }
         } catch (error: Throwable) {
             val cause = if (error is InvocationTargetException) error.targetException else error
-            injectionError.set("${cause.javaClass.simpleName}: ${cause.message}; $detail (delivery unknown)")
+            injectionError.set(InjectionFailure("${cause.javaClass.simpleName}: ${cause.message}; $detail (delivery unknown)"))
             false
         }
     }

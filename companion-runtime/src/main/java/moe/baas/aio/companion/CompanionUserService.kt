@@ -94,7 +94,9 @@ class CompanionUserService : ICompanionService.Stub(), AutoCloseable {
         val ok = reason == null && SystemAccess.click(state.displayId, x, y)
         return JSONObject().put("clicked", ok).put("ok", ok).apply {
             if (!ok) {
-                put("error", "Click failed: ${reason ?: SystemAccess.lastInjectionError()}")
+                val failure = if (reason == null) SystemAccess.lastInjectionError() else null
+                put("error", "Click failed: ${reason ?: failure?.message ?: "Unknown injection failure"}")
+                if (failure?.downRejected == true) put("downRejected", true)
                 put("retryable", lastTouch != null && reason != null)
                 put("delivery", if (reason != null) "not_sent" else "unknown")
             }
@@ -225,11 +227,7 @@ class CompanionUserService : ICompanionService.Stub(), AutoCloseable {
     private fun cancelTouch() {
         val last = lastTouch ?: return
         lastTouch = null
-        val properties = Array(last.pointerCount) { MotionEvent.PointerProperties().also { p -> last.getPointerProperties(it, p) } }
-        val coords = Array(last.pointerCount) { MotionEvent.PointerCoords().also { p -> last.getPointerCoords(it, p) } }
-        val cancel = MotionEvent.obtain(last.downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL,
-            last.pointerCount, properties, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
-        try { SystemAccess.inject(cancel, state.displayId, 2) }
-        finally { cancel.recycle(); last.recycle() }
+        try { SystemAccess.cancelTouch(last, state.displayId) }
+        finally { last.recycle() }
     }
 }
