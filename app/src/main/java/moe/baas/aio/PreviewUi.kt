@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -69,9 +70,8 @@ fun FullscreenPreview(host: FrameLayout, status: String, takeoverVisible: Boolea
 }
 
 /**
- * Option B top bar: a 26dp capsule hugging the top edge, centered, fixed 260dp status zone + fixed 84dp button zone.
- * Total width never changes and nothing moves. Only the invisible 84x48dp hit box under the button zone takes touches;
- * the status zone has no pointer input, so touches there reach the game surface.
+ * Centered 26dp strip with a fixed status area and a collapsible takeover button.
+ * The status text lets touches through to the game surface.
  */
 @Composable
 fun PreviewTopBar(status: String, state: String, takeoverVisible: Boolean, takeoverEnabled: Boolean, takeoverText: String,
@@ -113,7 +113,9 @@ fun PreviewTopBar(status: String, state: String, takeoverVisible: Boolean, takeo
                     Box(Modifier.size(6.dp).background(dot, CircleShape))
                     Crossfade(status, Modifier.padding(start = 6.dp).weight(1f), animationSpec = tween(150), label = "status") { text -> MarqueeText(text) }
                 }
-                Box(Modifier.width(zone).fillMaxHeight().background(if (pressed) Color.White.copy(alpha = .28f) else Color.White.copy(alpha = .16f)),
+                // The fixed-width label would otherwise spill into the status area as the button shrinks.
+                if (zone > 0.dp) Box(Modifier.width(zone).fillMaxHeight().clipToBounds()
+                    .background(if (pressed) Color.White.copy(alpha = .28f) else Color.White.copy(alpha = .16f)),
                     contentAlignment = Alignment.Center) {
                     Crossfade(lastTake, Modifier.requiredWidth(84.dp), animationSpec = tween(150), label = "take") { text ->
                         androidx.compose.material3.Text(text, Modifier.fillMaxWidth(), style = textStyle(12f, Ui.PreviewAccent.copy(alpha = if (takeoverEnabled) 1f else .5f)),

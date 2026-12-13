@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -27,7 +29,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Fullscreen preview top bar: original vs v3 vs design options (mockups only, not shipped). */
+/** Fullscreen preview top bar regression test and design previews. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w851dp-h393dp-land-xxhdpi")
@@ -84,6 +86,20 @@ class PreviewBarTest {
         Text(s.status, Modifier.weight(1f).background(Color(0x99000000)).padding(start = 12.dp), style = textStyle(14f, Color.White))
         if (s.take != null) BButton(s.take, Modifier.width(96.dp), flat = true, minHeight = 30.dp, radius = 0.dp, fill = Color(0x99000000), stroke = Color.Transparent,
             textColor = Color(0xFF8FD8FF), textSize = 13f, minWidth = 0.dp, padding = PaddingValues(horizontal = 14.dp)) {}
+    }
+
+    @Test fun collapsedTakeoverDoesNotKeepItsLabel() {
+        var visible by androidx.compose.runtime.mutableStateOf(false)
+        rule.setContent {
+            PreviewTopBar("可手动操作", "idle", visible, visible, "手动接管", {})
+        }
+        val label = rule.onNodeWithText("手动接管")
+        label.assertDoesNotExist()
+        rule.runOnIdle { visible = true }
+        label.assertIsDisplayed()
+        rule.runOnIdle { visible = false }
+        label.assertDoesNotExist()
+        rule.onNodeWithText("可手动操作").assertIsDisplayed()
     }
 
     @Test fun finalBar() {
