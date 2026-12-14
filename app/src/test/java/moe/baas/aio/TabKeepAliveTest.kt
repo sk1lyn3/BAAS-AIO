@@ -22,6 +22,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -65,6 +67,36 @@ class TabKeepAliveTest {
             settle()
             org.junit.Assert.assertSame(first, rows.invoke(home))
         } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
+    @Test fun switchingTabsUsesLastReadWhilePythonHoldsTheScheduleLock() {
+        val activity = Robolectric.buildActivity(HomeActivity::class.java).setup()
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val writer = FutureTask {
+            ProfileStore.lockEvents()
+            try {
+                held.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            } finally { ProfileStore.unlockEvents() }
+        }
+        try {
+            val home = activity.get()
+            val switch = HomeActivity::class.java.getDeclaredMethod("switchPage", HomeTab::class.java)
+                .apply { isAccessible = true }
+            settle()
+            rule.waitUntil(5000) { rule.onAllNodesWithText("任务 · ", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            Thread(writer).start()
+            assertTrue(held.await(5, TimeUnit.SECONDS))
+            for (tab in listOf(HomeTab.MANAGED, HomeTab.HOME, HomeTab.SCHEDULE)) switch.invoke(home, tab)
+            settle()
+            rule.onNodeWithText("全部", substring = false).assertIsDisplayed()
+            release.countDown()
+            assertTrue("Tab switch waited for the writer", writer.get(5, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
             activity.pause().stop().destroy()
         }
     }

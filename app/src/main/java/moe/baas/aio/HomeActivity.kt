@@ -109,34 +109,28 @@ class HomeActivity : PreviewActivity() {
     private var restoredSettings: Bundle? = null
     private var exportingFailureFrame: String? = null
     internal var page by mutableStateOf(HomeTab.HOME)
-    private var renderedPage: HomeTab? = null
-    /** Bumped by renderPage(); page content keyed on it is rebuilt like the old removeAllViews(). */
-    private var renders by mutableIntStateOf(0)
-    private var pendingScroll = 0
-    private var scheduleKeyValue = ""
+    // Only the selected profile's last successful read. UI rows never mutate this snapshot.
+    private var currentEvents: JSONArray? = null
+    private var taskTotal by mutableStateOf<Int?>(null)
+    private var taskReadFailed by mutableStateOf(false)
     private var scheduleRows by mutableStateOf(emptyList<ScheduleRowModel>())
     private val catalog by lazy { ConfigCatalog(applicationContext).also { it.otherFields } }
-    private var scheduleTotal by mutableIntStateOf(0)
     private var scheduleEnabled by mutableIntStateOf(0)
     private var scheduleSaved by mutableStateOf(false)
     private var scheduleDragging = false
     private var eventPoll: Job? = null
-    private val pagePositions = mutableMapOf<HomeTab, Int>()
-    /** v3: every tab keeps its own scroll state (tabs animate side by side, so they cannot share one). */
-    private val scrolls = androidx.compose.runtime.mutableStateMapOf<HomeTab, ScrollState>()
+    private val scrolls = mutableStateMapOf<HomeTab, ScrollState>()
     private fun scrollOf(name: HomeTab) = scrolls.getOrPut(name) { ScrollState(0) }
-    private val pageScroll get() = scrollOf(page)
     private var viewport: LayoutCoordinates? = null
     private lateinit var secondaryPages: PaneHost
     private var restoredSecondaryPages: Bundle? = null
     private var profileNames = emptyMap<String, String>()
-    private var taskNames = emptyMap<String, String>()
+    private var taskNames by mutableStateOf(emptyMap<String, String>())
     private var taskFilter by mutableStateOf(TaskFilter.ALL)
     private var sortByTime by mutableStateOf(false)
     private var homeSortByTime by mutableStateOf(true)
     private data class HomeTask(val title: String, val time: String, val state: Int)
     private var homeTasks by mutableStateOf(emptyList<HomeTask>())
-    private var homeTotal by mutableIntStateOf(0)
     private val scheduleHandler = Handler(Looper.getMainLooper())
     private var visible = false
     private var firstResume = true
@@ -154,20 +148,18 @@ class HomeActivity : PreviewActivity() {
             scheduleHandler.postDelayed(this, 2000)
         }
     }
-    // Python may hold the event lock while persisting a schedule. Never wait for it on
-    // the UI thread during a poll. A navigation or edit cancels the pending result.
+    // Python may hold the event lock. Home and Schedule share the read, even across tab switches.
     private fun pollEvents() {
         val profile = selectedProfile ?: return
         if (scheduleDragging || eventPoll?.isActive == true) return
         eventPoll = lifecycleScope.launch {
-            val events = withContext(Dispatchers.IO) {
-                runCatching { store.events(profile) }.getOrNull()
-            } ?: return@launch
-            if (!visible || scheduleDragging || secondaryPages.pages.isNotEmpty() || profile != selectedProfile) return@launch
-            when (page) {
-                HomeTab.HOME -> refreshHomeTasks(events)
-                HomeTab.SCHEDULE -> buildSchedule(events)
-                else -> Unit
+            val result = withContext(Dispatchers.IO) { runCatching { store.events(profile) } }
+            if (scheduleDragging || secondaryPages.pages.isNotEmpty() || profile != selectedProfile) return@launch
+            try {
+                displayEvents(result.getOrThrow())
+            } catch (_: Exception) {
+                // Keep the last good list across a partial write. The next poll retries.
+                if (currentEvents == null) taskReadFailed = true
             }
         }
     }
@@ -316,92 +308,91 @@ class HomeActivity : PreviewActivity() {
         if (!::secondaryPages.isInitialized || !secondaryPages.back()) super.onBackPressed()
     }
 
-    // ---------------------------------------------------------------- data (former renderPage)
+    // ---------------------------------------------------------------- profiles and tasks
 
     private fun renderPage(keepScroll: Boolean = false, available: List<ProfileStore.Profile> = store.initialize()) {
         eventPoll?.cancel()
-        val renderedBefore = renderedPage
-        if (renderedPage != page && renderedPage == HomeTab.SCHEDULE) pagePositions[HomeTab.SCHEDULE] = pageScroll.value
-        var previousScroll = if (keepScroll) pageScroll.value
-            else if (renderedPage != page) pagePositions[page] ?: 0 else 0
         val selected = store.selected(available)
+        if (selectedProfile?.id != selected.id) {
+            currentEvents = null
+            taskTotal = null
+            taskReadFailed = false
+            taskNames = emptyMap()
+            homeTasks = emptyList()
+            scheduleRows = emptyList()
+            scheduleDragging = false
+            scheduleSaved = false
+            scrolls.remove(HomeTab.SCHEDULE)
+        }
         selectedProfile = selected
         profiles = available
-        profileNames = profiles.associate { it.id to it.name }
-        val events = if (page == HomeTab.LOGS) JSONArray() else store.events(selected)
-        if (page != HomeTab.LOGS) taskNames = ManualTasks.names + (0 until events.length()).associate {
-            events.getJSONObject(it).let { e -> e.getString("func_name") to e.getString("event_name") }
-        }
-        if (page == HomeTab.SCHEDULE && scheduleKeyValue.isNotEmpty() && !scheduleKeyValue.startsWith("${selected.id}|")) {
-            previousScroll = 0; pagePositions.remove(HomeTab.SCHEDULE)
-        }
-        renderedPage = page
+        profileNames = available.associate { it.id to it.name }
+        if (!keepScroll) scrolls.remove(page)
+        prepareTab()
+    }
+    private fun switchPage(name: HomeTab) {
+        if (page == name) return
+        page = name
+        prepareTab()
+    }
+    private fun prepareTab() {
+        val selected = selectedProfile ?: return
         when (page) {
-            HomeTab.HOME -> refreshHomeTasks(events)
-            HomeTab.SCHEDULE -> buildSchedule(events)
+            HomeTab.HOME, HomeTab.SCHEDULE -> {
+                currentEvents?.let(::displayEvents)
+                pollEvents()
+            }
             HomeTab.SETTINGS -> settingsPanels.getOrPut(selected.id) {
                 SettingsPanel(this, selected.id, restoredSettings?.getBundle(selected.id), catalog)
             }
-            HomeTab.MANAGED, HomeTab.LOGS -> Unit
+            HomeTab.MANAGED -> managedRevision++
+            HomeTab.LOGS -> Unit
         }
-        pendingScroll = previousScroll
-        // Re-render of the same tab (profile switch etc.) starts at the top like the original; switching
-        // tabs keeps each tab where the user left it.
-        if (!keepScroll && renderedBefore == page && pageScroll.value != previousScroll) scrolls[page] = ScrollState(previousScroll)
-        renders++
     }
+    private fun displayEvents(events: JSONArray) {
+        when (page) {
+            HomeTab.HOME -> refreshHomeTasks(events)
+            HomeTab.SCHEDULE -> buildSchedule(events)
+            else -> return
+        }
+        currentEvents = events
+        taskTotal = events.length()
+    }
+    private fun orderedTasks(events: JSONArray, filter: TaskFilter, byTime: Boolean, now: Double) =
+        (0 until events.length()).map { events.getJSONObject(it) }
+            .filter { filter.matches(it.getBoolean("enabled")) }
+            .sortedWith { a, b ->
+                val active = b.getBoolean("enabled").compareTo(a.getBoolean("enabled"))
+                if (active != 0) active else TaskOrder.compare(a.optDouble("next_tick", 0.0), a.optDouble("priority"),
+                    b.optDouble("next_tick", 0.0), b.optDouble("priority"), now, byTime)
+            }
+
     private fun buildSchedule(events: JSONArray) {
-        val indices = scheduleIndices(events)
-        val key = scheduleKey(events, indices)
+        val now = System.currentTimeMillis() / 1000.0
+        val shown = orderedTasks(events, taskFilter, sortByTime, now)
+        scheduleEnabled = (0 until events.length()).count { events.getJSONObject(it).getBoolean("enabled") }
         val dates = taskDateFormat()
-        if (key == scheduleKeyValue) {
-            // Keep the existing row and drag state. Only a changed label/color invalidates its row.
+        if (shown.size == scheduleRows.size && shown.indices.all { scheduleRows[it].matches(shown[it]) }) {
+            // A new next_tick normally changes only the text/color of one row.
             scheduleRows.forEachIndexed { i, row ->
-                val event = events.getJSONObject(indices[i])
-                row.event.put("next_tick", event.opt("next_tick"))
-                row.nextText = scheduleTime(event, dates)
-                row.nextState = nextRunState(event)
+                row.nextText = scheduleTime(shown[i], dates, now)
+                row.nextState = nextRunState(shown[i], now)
             }
             return
         }
-        scheduleKeyValue = key
-        scheduleTotal = events.length()
-        scheduleEnabled = (0 until events.length()).count { events.getJSONObject(it).getBoolean("enabled") }
         scheduleSaved = false
         val intervals = java.text.DecimalFormat("0.##")
-        scheduleRows = indices.map { index ->
-            val event = events.getJSONObject(index)
+        scheduleRows = shown.map { event ->
             ScheduleRowModel(event, formatInterval(event.optDouble("interval"), intervals), catalog.tag(event.getString("func_name")),
-                scheduleTime(event, dates), nextRunState(event))
+                scheduleTime(event, dates, now), nextRunState(event, now))
         }
-    }
-    private fun scheduleIndices(events: JSONArray): List<Int> {
-        val now = System.currentTimeMillis() / 1000.0
-        return (0 until events.length()).filter { index ->
-            val enabled = events.getJSONObject(index).getBoolean("enabled")
-            taskFilter.matches(enabled)
-        }.sortedWith(Comparator { a, b ->
-            val first = events.getJSONObject(a); val second = events.getJSONObject(b)
-            val active = second.getBoolean("enabled").compareTo(first.getBoolean("enabled"))
-            if (active != 0) active else TaskOrder.compare(first.optDouble("next_tick", 0.0), first.optDouble("priority"),
-                second.optDouble("next_tick", 0.0), second.optDouble("priority"), now, sortByTime)
-        })
-    }
-    private fun scheduleKey(events: JSONArray, indices: List<Int>): String {
-        // Exclude next_tick: task completion normally needs only a text/color update.
-        val shape = JSONArray()
-        for (i in 0 until events.length()) {
-            val event = events.getJSONObject(i)
-            shape.put(JSONArray(listOf("func_name", "event_name", "enabled", "priority", "interval").map { event.opt(it) }))
-        }
-        return "${selectedProfile?.id}|$taskFilter|$sortByTime|$shape|$indices"
     }
     // Confined to the main thread. Reuse the formatter for the entire batch.
     private fun taskDateFormat() = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-    private fun scheduleTime(event: JSONObject, dates: SimpleDateFormat): String {
+    private fun scheduleTime(event: JSONObject, dates: SimpleDateFormat, now: Double): String {
         val tick = event.optDouble("next_tick", 0.0)
         if (tick <= 0) return getString(R.string.schedule_due)
-        val remaining = tick - System.currentTimeMillis() / 1000.0
+        val remaining = tick - now
         val relative = when {
             remaining <= 0 -> getString(R.string.schedule_due)
             remaining < 3600 -> getString(R.string.time_minutes_later, kotlin.math.ceil(remaining / 60).toInt())
@@ -416,7 +407,7 @@ class HomeActivity : PreviewActivity() {
         if (tick <= now) return getString(R.string.schedule_due)
         return dates.format(Date((tick * 1000).toLong()))
     }
-    private fun nextRunState(event: JSONObject, now: Double = System.currentTimeMillis() / 1000.0): Int {
+    private fun nextRunState(event: JSONObject, now: Double): Int {
         if (!event.getBoolean("enabled")) return 2
         val remaining = event.optDouble("next_tick", 0.0) - now
         return when { remaining <= 0 -> 0; remaining < 3600 -> 1; else -> 2 }
@@ -427,21 +418,11 @@ class HomeActivity : PreviewActivity() {
         else -> Ui.Muted
     }
     private fun refreshHomeTasks(events: JSONArray) {
-        try {
-            val now = System.currentTimeMillis() / 1000.0
-            val enabled = (0 until events.length()).map { events.getJSONObject(it) }
-                .filter { it.getBoolean("enabled") }
-                .sortedWith(Comparator { a, b ->
-                    TaskOrder.compare(a.optDouble("next_tick", 0.0), a.optDouble("priority"),
-                        b.optDouble("next_tick", 0.0), b.optDouble("priority"), now, homeSortByTime)
-                })
-            // Compare just what the list renders, including due/soon transitions.
-            val dates = taskDateFormat()
-            homeTasks = enabled.map { HomeTask(it.getString("event_name"), nextRun(it, dates, now), nextRunState(it, now)) }
-            homeTotal = events.length()
-        } catch (_: Exception) {
-            // Keep the current list if the core is momentarily rewriting its schedule.
-        }
+        val now = System.currentTimeMillis() / 1000.0
+        val enabled = orderedTasks(events, TaskFilter.ENABLED, homeSortByTime, now)
+        val dates = taskDateFormat()
+        taskNames = ManualTasks.labels(events)
+        homeTasks = enabled.map { HomeTask(it.getString("event_name"), nextRun(it, dates, now), nextRunState(it, now)) }
     }
     private fun formatInterval(seconds: Double, format: java.text.DecimalFormat): String {
         if (seconds < 0) return getString(R.string.schedule_once)
@@ -456,47 +437,6 @@ class HomeActivity : PreviewActivity() {
         val selected = store.selected(); check(selected.runnable) { getString(R.string.server_not_supported) }
         startForegroundService(Intent(this, TaskService::class.java).setAction(TaskService.START)
             .putExtra("task", task).putExtra("profileId", selected.id))
-    }
-    /** Instant tab switch: prepare target data, flip `page`, keep other tabs composed (no AnimatedContent / no key(renders)). */
-    private fun switchPage(name: HomeTab) {
-        if (page == name) return
-        if (renderedPage == HomeTab.SCHEDULE) pagePositions[HomeTab.SCHEDULE] = scrollOf(HomeTab.SCHEDULE).value
-        eventPoll?.cancel()
-        // Saving a server change in settings also updates profile metadata.
-        if (page == HomeTab.SETTINGS) {
-            profiles = store.initialize()
-            selectedProfile = store.selected(profiles)
-            profileNames = profiles.associate { it.id to it.name }
-        }
-        prepareTab(name)
-        page = name
-        renderedPage = name
-    }
-    /** Load only what the target tab needs so the first frame of a newly visited tab is already filled. */
-    private fun prepareTab(name: HomeTab) {
-        // Profile edits, selection and onResume all refresh this snapshot via renderPage.
-        val selected = selectedProfile ?: return
-        when (name) {
-            HomeTab.HOME -> {
-                val events = store.events(selected)
-                taskNames = ManualTasks.names + (0 until events.length()).associate {
-                    events.getJSONObject(it).let { e -> e.getString("func_name") to e.getString("event_name") }
-                }
-                refreshHomeTasks(events)
-            }
-            HomeTab.SCHEDULE -> {
-                val events = store.events(selected)
-                if (scheduleKeyValue.isNotEmpty() && !scheduleKeyValue.startsWith("${selected.id}|")) {
-                    pagePositions.remove(HomeTab.SCHEDULE); scrolls[HomeTab.SCHEDULE] = ScrollState(0)
-                }
-                buildSchedule(events)
-            }
-            HomeTab.SETTINGS -> settingsPanels.getOrPut(selected.id) {
-                SettingsPanel(this, selected.id, restoredSettings?.getBundle(selected.id), catalog)
-            }
-            HomeTab.MANAGED -> managedRevision++ // refresh failure history / selection labels
-            HomeTab.LOGS -> Unit
-        }
     }
 
     // ---------------------------------------------------------------- layout
@@ -595,7 +535,7 @@ class HomeActivity : PreviewActivity() {
 
     @Composable
     private fun ProfilePopup(selected: ProfileStore.Profile, width: androidx.compose.ui.unit.Dp) {
-        val list = remember { store.list() }
+        val list = profiles
         Popup(popupPositionProvider = remember { DropPosition(0, false) }, onDismissRequest = { choosingProfile = false },
             properties = PopupProperties(focusable = true)) {
             val shape = RoundedCornerShape(14.dp)
@@ -603,7 +543,7 @@ class HomeActivity : PreviewActivity() {
                 list.forEach { profile ->
                     val on = profile.id == selected.id
                     Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp).background(if (on) Ui.Pale else Color.Transparent, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp))
-                        .clickable { choosingProfile = false; safely { store.select(profile.id); renderPage() } }
+                        .clickable { choosingProfile = false; safely { store.select(profile.id); renderPage(available = list) } }
                         .padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         BText(profile.name, 12f, if (on) Ui.Blue else Ui.Navy, Modifier.weight(1f), padding = NoPadding, maxLines = 1)
                         Spacer(Modifier.width(6.dp))
@@ -627,7 +567,7 @@ class HomeActivity : PreviewActivity() {
                     keyboard?.hide()
                 }
                 // Keep-alive: once a tab has been visited it stays composed (SaveableStateHolder + alpha).
-                // Switching is an instant show/hide — no slide, no key(renders) teardown, scroll retained.
+                // Show the target immediately and retain each tab's scroll position.
                 val holder = rememberSaveableStateHolder()
                 // Include a first visit in this frame. Waiting for SideEffect alone leaves a blank frame.
                 val visited = remember { mutableStateListOf(page) }
@@ -665,7 +605,10 @@ class HomeActivity : PreviewActivity() {
                                             }
                                         }
                                         if (tab == HomeTab.SETTINGS) settingsPanels[selectedProfile?.id]?.FloatingDirtyBar(
-                                            Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 8.dp))
+                                            Modifier.align(Alignment.BottomCenter).padding(8.dp)) {
+                                            // A saved server change also updates the profile metadata.
+                                            renderPage(keepScroll = true)
+                                        }
                                     }
                                 }
                             }
@@ -682,14 +625,13 @@ class HomeActivity : PreviewActivity() {
     @Composable
     private fun HomePage() {
         val selected = selectedProfile ?: return
-        val snapshot = LiveTask.snapshot
         HeroCard(Modifier.homeItem(), active = TaskRuntime.isActive) {
             val runtimeState = TaskRuntime.state
             var state = when (runtimeState) {
                 "starting" -> getString(R.string.status_starting); "running" -> getString(R.string.status_executing); "pausing" -> getString(R.string.status_pausing); "paused" -> getString(R.string.status_paused_takeover)
                 "stopping" -> getString(R.string.status_stopping); "failed" -> getString(R.string.status_task_failed_logs); "completed" -> getString(R.string.status_cycle_completed); else -> getString(R.string.status_standby)
             }
-            val progress = JSONObject(snapshot).optJSONObject("progress")
+            val progress = LiveTask.progress
             if (runtimeState == "running" && progress?.optString("phase") == "idle") state = getString(R.string.status_wait_next_task)
             val currentTask = progress?.optString("currentTask")?.takeIf { it.isNotBlank() && it != "null" }
             val taskLabel = currentTask?.let { "$state · ${ManualTasks.displayName(it, taskNames)}" } ?: state
@@ -703,7 +645,7 @@ class HomeActivity : PreviewActivity() {
             RollingText(taskLabel, 20f, Color.White, FontWeight.Bold, Modifier.padding(start = 4.dp, top = 10.dp, bottom = 2.dp))
             BText(if (TaskRuntime.isActive) getString(R.string.profile_running, runningName) +
                 (if (next.isFinite()) getString(R.string.profile_next_execution_suffix, SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date((next * 1000).toLong()))) else "")
-                else getString(R.string.profile_enabled_tasks, selected.server, homeTasks.size), 12f, Color.White.copy(alpha = .78f), Modifier.fillMaxWidth(), maxLines = 1)
+                else if (taskTotal == null) selected.server else getString(R.string.profile_enabled_tasks, selected.server, homeTasks.size), 12f, Color.White.copy(alpha = .78f), Modifier.fillMaxWidth(), maxLines = 1)
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 HeroButton(getString(R.string.action_start), Modifier.weight(1f).homeItem(), solid = true,
                     enabled = !TaskRuntime.isActive && !ManagedMode.enabled && selected.runnable && !TaskRuntime.isProbeRunning) {
@@ -715,12 +657,12 @@ class HomeActivity : PreviewActivity() {
                 }
             }
         }
-        Caption(getString(R.string.tasks_enabled_summary, homeTasks.size, homeTotal), Modifier.homeItem()) {
+        val total = taskTotal ?: return TaskLoading()
+        Caption(getString(R.string.tasks_enabled_summary, homeTasks.size, total), Modifier.homeItem()) {
             SortToggle(homeSortByTime) {
                 homeSortByTime = it
                 getPreferences(MODE_PRIVATE).edit().putBoolean("homeSortByTime", homeSortByTime).apply()
-                eventPoll?.cancel()
-                refreshHomeTasks(store.events(selected))
+                currentEvents?.let(::refreshHomeTasks)
             }
         }
         Column(Modifier.fillMaxWidth().homeItem()) {
@@ -728,7 +670,7 @@ class HomeActivity : PreviewActivity() {
                 val enabled = homeTasks
                 if (enabled.isEmpty()) {
                     BText(getString(R.string.tasks_none_enabled), 14f, Ui.Muted, Modifier.fillMaxWidth().homeItem())
-                    BButton(getString(R.string.tasks_go_schedule), Modifier.fillMaxWidth().homeItem()) { safely { page = HomeTab.SCHEDULE; renderPage() } }
+                    BButton(getString(R.string.tasks_go_schedule), Modifier.fillMaxWidth().homeItem()) { safely { switchPage(HomeTab.SCHEDULE) } }
                 }
                 enabled.forEachIndexed { index, event ->
                     if (index > 0) Box(Modifier.padding(start = 22.dp)) { Divider() }
@@ -756,11 +698,11 @@ class HomeActivity : PreviewActivity() {
     @Composable
     private fun ManagedPage() {
         managedRevision
-        val snapshot = LiveTask.snapshot
         val list = profiles
+        val progress = LiveTask.progress
+        val selectedIds = ManagedMode.selectedIds().toSet()
         HeroCard(Modifier.homeItem(), active = ManagedMode.enabled && TaskRuntime.isActive) {
-            val value = JSONObject(snapshot).optJSONObject("progress")
-            val runningId = value?.optString("profile")?.substringAfterLast('/')
+            val runningId = progress?.optString("profile")?.substringAfterLast('/')
             val name = list.firstOrNull { it.id == runningId }?.name
             val status = if (ManagedMode.enabled && TaskRuntime.isActive) {
                 when (TaskRuntime.state) { "paused" -> getString(R.string.managed_paused); "pausing" -> getString(R.string.status_pausing); "stopping" -> getString(R.string.managed_stopping); else -> getString(R.string.managed_executing) }
@@ -774,7 +716,7 @@ class HomeActivity : PreviewActivity() {
             val detail = when {
                 ManagedMode.enabled && TaskRuntime.isActive && name != null -> getString(R.string.profile_running, name)
                 ManagedMode.enabled && next > 0 -> getString(R.string.task_next_execution, nextName?.let { "$it · " }.orEmpty() + SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(next)))
-                else -> getString(R.string.managed_selected_count, ManagedMode.selectedIds().size)
+                else -> getString(R.string.managed_selected_count, selectedIds.size)
             }
             StatusChip(if (ManagedMode.enabled) getString(R.string.managed_active) else getString(R.string.tab_managed), if (ManagedMode.enabled) Color(0xFF3EE6A8) else Color.White,
                 pulse = ManagedMode.enabled && TaskRuntime.isActive, Modifier.padding(start = 2.dp, top = 2.dp))
@@ -794,7 +736,6 @@ class HomeActivity : PreviewActivity() {
             }
         }
         Caption(getString(R.string.managed_profiles), Modifier.homeItem())
-        val selectedIds = ManagedMode.selectedIds().toSet()
         list.forEach { managedProfile ->
             BCard(Modifier.homeItem()) {
                 Box(Modifier.fillMaxWidth().homeItem()) {
@@ -1050,7 +991,7 @@ class HomeActivity : PreviewActivity() {
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     val pending = ManagedMode.resourceRefreshPending(profile.id)
-                    val progress = JSONObject(LiveTask.snapshot).optJSONObject("progress")
+                    val progress = LiveTask.progress
                     val refreshing = TaskRuntime.isActive && progress?.optString("currentTask") == "refresh_resources" &&
                         progress.optString("profile").substringAfterLast('/') == profile.id
                     val canRefresh = profile.runnable && !pending && !refreshing && !TaskRuntime.isProbeRunning &&
@@ -1085,9 +1026,31 @@ class HomeActivity : PreviewActivity() {
     // ---------------------------------------------------------------- 调度
 
     @Composable
+    private fun TaskLoading() {
+        if (!LocalTabSelected.current) return
+        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+            if (taskReadFailed) BText(getString(R.string.tasks_read_retry), 13f, Ui.Muted)
+            else CircularProgressIndicator(Modifier.size(20.dp), color = Ui.Blue, strokeWidth = 2.dp)
+        }
+    }
+
+    private fun scheduleEdited(events: JSONArray, saved: Boolean = false) {
+        eventPoll?.cancel()
+        displayEvents(events)
+        scheduleSaved = saved
+    }
+
+    private fun refilterSchedule() {
+        scrolls.remove(HomeTab.SCHEDULE)
+        scheduleSaved = false
+        currentEvents?.let(::buildSchedule)
+    }
+
+    @Composable
     private fun SchedulePage() {
         val selected = selectedProfile ?: return
-        Caption(getString(R.string.schedule_enabled_summary, selected.name, scheduleEnabled, scheduleTotal), Modifier.homeItem()) {
+        val total = taskTotal ?: return TaskLoading()
+        Caption(getString(R.string.schedule_enabled_summary, selected.name, scheduleEnabled, total), Modifier.homeItem()) {
             // "已保存" pops in as a small success pill instead of a text suffix (same timing as before).
             androidx.compose.animation.AnimatedVisibility(scheduleSaved, enter = androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = .5f, stiffness = 700f)) + androidx.compose.animation.fadeIn(),
                 exit = androidx.compose.animation.fadeOut()) {
@@ -1098,53 +1061,29 @@ class HomeActivity : PreviewActivity() {
         Row(Modifier.fillMaxWidth().homeItem(), verticalAlignment = Alignment.CenterVertically) {
             @Composable fun compact(label: String, action: () -> Unit) =
                 BButton(label, Modifier.weight(1f).homeItem(), flat = true, minHeight = 32.dp, textSize = 11.5f) { safely(action) }
-            compact(if (scheduleEnabled == scheduleTotal) getString(R.string.schedule_disable_all) else getString(R.string.schedule_enable_all)) {
-                val current = store.events(selected)
-                val allEnabled = (0 until current.length()).all { current.getJSONObject(it).getBoolean("enabled") }
-                store.setAllEnabled(selected.id, !allEnabled); renderPage()
+            compact(if (scheduleEnabled == total) getString(R.string.schedule_disable_all) else getString(R.string.schedule_enable_all)) {
+                scheduleEdited(store.toggleAllEnabled(selected.id))
             }
-            compact(getString(R.string.schedule_refresh_now)) { store.resetSchedule(selected.id); renderPage() }
-            compact(getString(R.string.schedule_postpone_all)) { store.resetSchedule(selected.id, true); renderPage() }
+            compact(getString(R.string.schedule_refresh_now)) { scheduleEdited(store.resetSchedule(selected.id)) }
+            compact(getString(R.string.schedule_postpone_all)) { scheduleEdited(store.resetSchedule(selected.id, true)) }
         }
         Row(Modifier.fillMaxWidth().homeItem(), verticalAlignment = Alignment.CenterVertically) {
             // Filter behavior and saved values are independent of display labels.
             val filters = TaskFilter.entries
-            Segments(filters.map { getString(it.labelRes) }, filters.indexOf(taskFilter), Modifier.weight(1f).homeItem()) { safely { taskFilter = filters[it]; renderPage() } }
-            SortToggle(sortByTime) { sortByTime = it; renderPage() }
+            Segments(filters.map { getString(it.labelRes) }, filters.indexOf(taskFilter), Modifier.weight(1f).homeItem()) { safely { taskFilter = filters[it]; refilterSchedule() } }
+            SortToggle(sortByTime) { sortByTime = it; refilterSchedule() }
         }
         if (scheduleRows.isEmpty()) BText(getString(R.string.tasks_filter_empty), 14f, Ui.Muted, Modifier.fillMaxWidth().homeItem())
         val draggable = !sortByTime && taskFilter == TaskFilter.ALL
         ScheduleTable(scheduleRows, draggable, scrollOf(HomeTab.SCHEDULE), { viewport }, ::stateColor,
-            onConfigure = { event -> safely {
-                startActivity(Intent(this, ScheduleActivity::class.java).putExtra("profileId", selected.id).putExtra("task", event.getString("func_name")))
+            onConfigure = { name -> safely {
+                startActivity(Intent(this, ScheduleActivity::class.java).putExtra("profileId", selected.id).putExtra("task", name))
             } },
-            onRunNow = { event -> safely {
-                store.resetTaskSchedule(selected.id, event.getString("func_name"))
-                eventPoll?.cancel()
-                buildSchedule(store.events(selected))
-                scheduleSaved = true
-            } },
-            onToggle = { row, enabled ->
-                try {
-                    val events = store.events(selected)
-                    val index = (0 until events.length()).first { events.getJSONObject(it).getString("func_name") == row.name }
-                    store.setEnabled(selected.id, index, enabled)
-                    row.event.put("enabled", enabled)
-                    // The old code set "· 已保存" and then rebuilt the page, so the rebuilt summary has no suffix.
-                    renderPage(keepScroll = true)
-                } catch (error: Exception) { showError(error); throw error }
-            },
+            onRunNow = { name -> safely { scheduleEdited(store.resetTaskSchedule(selected.id, name), saved = true) } },
+            onToggle = { name, enabled -> safely { scheduleEdited(store.setEnabled(selected.id, name, enabled)) } },
             onReorder = { names ->
-                try {
-                    store.reorder(selected.id, names)
-                    val byName = scheduleRows.associateBy { it.name }
-                    names.forEachIndexed { i, name -> byName[name]?.event?.put("priority", i + 1) }
-                    scheduleRows = names.mapNotNull { byName[it] }
-                    scheduleKeyValue = ""
-                    val current = store.events(selected)
-                    scheduleEnabled = (0 until current.length()).count { current.getJSONObject(it).getBoolean("enabled") }
-                    scheduleTotal = current.length(); scheduleSaved = true
-                } catch (error: Exception) { showError(error); throw error }
+                try { scheduleEdited(store.reorder(selected.id, names), saved = true); true }
+                catch (error: Exception) { showError(error); false }
             },
             onDragging = { scheduleDragging = it; if (it) eventPoll?.cancel() },
             modifier = Modifier.homeItem())

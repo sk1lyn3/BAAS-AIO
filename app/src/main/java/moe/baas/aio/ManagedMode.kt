@@ -74,7 +74,9 @@ object ManagedMode {
     @JvmStatic @Synchronized fun nextResourceRefresh(): String? {
         val store = ProfileStore(context)
         val pending = prefs().getStringSet("resourceRefreshes", emptySet()).orEmpty()
-        val valid = store.list().filter { it.id in selectedIds() && it.runnable && it.id in pending }
+        if (pending.isEmpty()) return null
+        val selected = selectedIds().toSet()
+        val valid = store.list().filter { it.id in pending && it.id in selected && it.runnable }
         if (valid.size != pending.size) prefs().edit().putStringSet("resourceRefreshes", valid.map { it.id }.toSet()).commit()
         return valid.firstOrNull()?.path?.absolutePath
     }

@@ -11,6 +11,7 @@ import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.concurrent.withLock
 
 /** Owns profile files; BAAS remains the owner of task configuration and scheduling. */
 class ProfileStore(private val context: Context) {
@@ -88,37 +89,46 @@ class ProfileStore(private val context: Context) {
         return listOf(profile)
     }
     fun list(): List<Profile> = readProfiles(migrate = false)
-    private fun readProfiles(migrate: Boolean): List<Profile> = root.listFiles().orEmpty().filter { it.isDirectory && File(it, "profile.json").isFile }
-        .map { dir ->
-            val metadata = JSONObject(File(dir, "profile.json").readText())
-            val server = metadata.optString("server").ifBlank {
-                JSONObject(File(dir, "config.json").readText()).optString("server", "日服")
-            }
-            // Only initialization migrates legacy metadata. Core can rewrite config.json in place.
-            if (migrate && !metadata.has("server")) {
-                write(File(dir, "profile.json"), metadata.put("server", server).toString(2))
-            }
-            Profile(dir.name, metadata.getString("name"), server, dir)
-        }.sortedBy { it.name }
-    fun get(id: String): Profile = list().firstOrNull { it.id == id } ?: error("Configuration not found")
+    private fun readProfiles(migrate: Boolean) = root.listFiles().orEmpty()
+        .mapNotNull { readProfile(it, migrate) }.sortedBy { it.name }
+    private fun readProfile(dir: File, migrate: Boolean): Profile? {
+        if (!dir.isDirectory || !File(dir, "profile.json").isFile) return null
+        val metadata = JSONObject(File(dir, "profile.json").readText())
+        val server = metadata.optString("server").ifBlank {
+            JSONObject(File(dir, "config.json").readText()).optString("server", "日服")
+        }
+        // Only initialization migrates legacy metadata. Core can rewrite config.json in place.
+        if (migrate && !metadata.has("server")) {
+            write(File(dir, "profile.json"), metadata.put("server", server).toString(2))
+        }
+        return Profile(dir.name, metadata.getString("name"), server, dir)
+    }
+    fun get(id: String): Profile = root.listFiles()?.firstOrNull { it.name == id }
+        ?.let { readProfile(it, migrate = false) } ?: error("Configuration not found")
     fun selected(): Profile = selected(initialize())
     internal fun selected(profiles: List<Profile>): Profile {
         val id = preferences.getString("selected", null)
         return profiles.firstOrNull { it.id == id } ?: profiles.first().also { select(it.id) }
     }
     fun select(id: String) { get(id); preferences.edit().putString("selected", id).apply() }
-    fun events(profile: Profile): JSONArray {
-        lockEvents()
-        try { return JSONArray(File(profile.path, "event.json").readText()) }
-        finally { unlockEvents() }
+    fun events(profile: Profile): JSONArray =
+        JSONArray(eventLock.withLock { File(profile.path, "event.json").readText() })
+
+    // Edit the latest file under the same lock as Python. The caller can display the committed result.
+    private fun editEvents(id: String, edit: (Profile, JSONArray) -> Unit): JSONArray = eventLock.withLock {
+        val profile = get(id)
+        val file = File(profile.path, "event.json")
+        val events = JSONArray(file.readText())
+        edit(profile, events)
+        write(file, events.toString(2))
+        events
     }
-    fun setEnabled(id: String, index: Int, enabled: Boolean) {
-        lockEvents()
-        try {
-            val profile = get(id); val events = events(profile)
-            events.getJSONObject(index).put("enabled", enabled)
-            write(File(profile.path, "event.json"), events.toString(2))
-        } finally { unlockEvents() }
+    private fun JSONArray.task(name: String): JSONObject {
+        val index = (0 until length()).first { getJSONObject(it).getString("func_name") == name }
+        return getJSONObject(index)
+    }
+    fun setEnabled(id: String, name: String, enabled: Boolean) = editEvents(id) { _, events ->
+        events.task(name).put("enabled", enabled)
     }
     data class ConfigSnapshot(val raw: String, val values: JSONObject)
     fun config(id: String, catalog: ConfigCatalog = ConfigCatalog(context)): ConfigSnapshot {
@@ -153,71 +163,47 @@ class ProfileStore(private val context: Context) {
             }
         }
     }
-    fun saveEvent(id: String, name: String, baseline: String, changes: JSONObject) {
-        lockEvents()
-        try {
-            val profile = get(id); val events = events(profile)
-            val event = (0 until events.length()).map { events.getJSONObject(it) }.first { it.getString("func_name") == name }
-            val before = JSONObject(baseline)
-            val allowed = setOf("priority", "interval", "next_tick", "daily_reset", "disabled_time_range", "pre_task", "post_task")
-            changes.keys().forEach { key ->
-                require(key in allowed)
-                check(event.get(key).toString() == before.get(key).toString()) { "该调度项已变化，请重新打开后编辑" }
-                event.put(key, changes.get(key))
-            }
-            val names = (0 until events.length()).map { events.getJSONObject(it).getString("func_name") }.toSet()
-            for (field in listOf("pre_task", "post_task")) {
-                val tasks = event.getJSONArray(field)
-                for (i in 0 until tasks.length()) require(tasks.getString(i) in names && tasks.getString(i) != name) { "无效关联任务" }
-            }
-            validate(JSONObject().put("server", profile.server), events)
-            write(File(profile.path, "event.json"), events.toString(2))
-        } finally { unlockEvents() }
+    fun saveEvent(id: String, name: String, baseline: String, changes: JSONObject) = editEvents(id) { profile, events ->
+        val event = events.task(name)
+        val before = JSONObject(baseline)
+        val allowed = setOf("priority", "interval", "next_tick", "daily_reset", "disabled_time_range", "pre_task", "post_task")
+        changes.keys().forEach { key ->
+            require(key in allowed)
+            check(event.get(key).toString() == before.get(key).toString()) { "该调度项已变化，请重新打开后编辑" }
+            event.put(key, changes.get(key))
+        }
+        val names = (0 until events.length()).map { events.getJSONObject(it).getString("func_name") }.toSet()
+        for (field in listOf("pre_task", "post_task")) {
+            val tasks = event.getJSONArray(field)
+            for (i in 0 until tasks.length()) require(tasks.getString(i) in names && tasks.getString(i) != name) { "无效关联任务" }
+        }
+        validate(JSONObject().put("server", profile.server), events)
     }
-    fun reorder(id: String, names: List<String>) {
-        lockEvents()
-        try {
-            val profile = get(id); val events = events(profile)
-            val existing = (0 until events.length()).map { events.getJSONObject(it).getString("func_name") }
-            require(names.size == existing.size && names.toSet() == existing.toSet()) { "任务列表已变化，请刷新后重试" }
-            for (i in 0 until events.length()) {
-                val event = events.getJSONObject(i); event.put("priority", names.indexOf(event.getString("func_name")) + 1)
-            }
-            write(File(profile.path, "event.json"), events.toString(2))
-        } finally { unlockEvents() }
+    fun reorder(id: String, names: List<String>) = editEvents(id) { _, events ->
+        val priorities = names.withIndex().associateTo(mutableMapOf()) { it.value to it.index + 1 }
+        require(names.size == events.length()) { "任务列表已变化，请刷新后重试" }
+        for (i in 0 until events.length()) {
+            val event = events.getJSONObject(i)
+            val priority = requireNotNull(priorities.remove(event.getString("func_name"))) { "任务列表已变化，请刷新后重试" }
+            event.put("priority", priority)
+        }
     }
-    fun setAllEnabled(id: String, enabled: Boolean) {
-        lockEvents()
-        try {
-            val profile = get(id); val events = events(profile)
-            for (i in 0 until events.length()) events.getJSONObject(i).put("enabled", enabled)
-            write(File(profile.path, "event.json"), events.toString(2))
-        } finally { unlockEvents() }
+    fun toggleAllEnabled(id: String) = editEvents(id) { _, events ->
+        val indices = 0 until events.length()
+        val enable = indices.any { !events.getJSONObject(it).getBoolean("enabled") }
+        for (i in indices) events.getJSONObject(i).put("enabled", enable)
     }
-    fun resetSchedule(id: String, nextDay: Boolean = false) {
-        lockEvents()
-        try {
-            val profile = get(id); val events = events(profile); val now = System.currentTimeMillis() / 1000.0
-            val tick = if (nextDay) java.util.Calendar.getInstance().apply {
-                set(java.util.Calendar.HOUR_OF_DAY, 4); set(java.util.Calendar.MINUTE, 0)
-                set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
-                if (timeInMillis <= System.currentTimeMillis()) add(java.util.Calendar.DAY_OF_MONTH, 1)
-            }.timeInMillis / 1000.0 else now
-            for (i in 0 until events.length()) {
-                val event = events.getJSONObject(i)
-                event.put("next_tick", tick)
-            }
-            write(File(profile.path, "event.json"), events.toString(2))
-        } finally { unlockEvents() }
+    fun resetSchedule(id: String, nextDay: Boolean = false) = editEvents(id) { _, events ->
+        val now = System.currentTimeMillis() / 1000.0
+        val tick = if (nextDay) java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 4); set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+            if (timeInMillis <= System.currentTimeMillis()) add(java.util.Calendar.DAY_OF_MONTH, 1)
+        }.timeInMillis / 1000.0 else now
+        for (i in 0 until events.length()) events.getJSONObject(i).put("next_tick", tick)
     }
-    fun resetTaskSchedule(id: String, name: String) {
-        lockEvents()
-        try {
-            val profile = get(id); val events = events(profile)
-            val event = (0 until events.length()).map { events.getJSONObject(it) }.first { it.getString("func_name") == name }
-            event.put("next_tick", System.currentTimeMillis() / 1000.0)
-            write(File(profile.path, "event.json"), events.toString(2))
-        } finally { unlockEvents() }
+    fun resetTaskSchedule(id: String, name: String) = editEvents(id) { _, events ->
+        events.task(name).put("next_tick", System.currentTimeMillis() / 1000.0)
     }
     fun newProfile(name: String, server: String): Profile {
         checkIdle(); require(name.trim().isNotEmpty() && name.length <= 80) { "请输入 1–80 字的配置名称" }
@@ -249,8 +235,7 @@ class ProfileStore(private val context: Context) {
         val text = bytes.toString(Charsets.UTF_8).trim(); val profile = get(id)
         val parser = org.json.JSONTokener(text); val parsed = parser.nextValue()
         require(parser.nextClean() == '\u0000') { "JSON 文件末尾有多余内容" }
-        lockEvents()
-        try {
+        eventLock.withLock {
             if (parsed is JSONArray) {
                 val events = parsed; validate(JSONObject().put("server", profile.server), events)
                 write(File(profile.path, "event.json"), events.toString(2))
@@ -260,7 +245,7 @@ class ProfileStore(private val context: Context) {
                 require(config.getString("server") == profile.server) { "区服不同，请先在设备配置中选择相同区服后导入" }
                 write(File(profile.path, "config.json"), config.toString(2))
             }
-        } finally { unlockEvents() }
+        }
     }
     fun duplicate(id: String): Profile {
         checkIdle()

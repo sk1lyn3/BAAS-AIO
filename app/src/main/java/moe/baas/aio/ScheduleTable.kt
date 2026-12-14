@@ -49,6 +49,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -65,11 +66,17 @@ private val tagColors = mapOf(
     "通缉" to Color(0xffdc2626), "总力战" to Ui.Blue, "交流会" to Color(0xff0d9488), "演习" to Color(0xffea580c), "活动" to Color(0xffc026d3),
 )
 
-class ScheduleRowModel(val event: JSONObject, val interval: String, val tag: String?, time: String, state: Int) {
+class ScheduleRowModel(event: JSONObject, val interval: String, val tag: String?, time: String, state: Int) {
     var nextText by mutableStateOf(time)
     var nextState by mutableStateOf(state)
-    val name: String = event.getString("func_name")
-    val enabled get() = event.getBoolean("enabled")
+    val name = event.getString("func_name")
+    val title = event.getString("event_name")
+    val enabled = event.getBoolean("enabled")
+    val priority = event.optInt("priority")
+    private val seconds = event.optDouble("interval")
+
+    fun matches(event: JSONObject) = name == event.getString("func_name") && title == event.getString("event_name") &&
+        enabled == event.getBoolean("enabled") && priority == event.optInt("priority") && seconds == event.optDouble("interval")
 }
 
 /**
@@ -84,10 +91,10 @@ fun ScheduleTable(
     scroll: ScrollState,
     viewport: () -> LayoutCoordinates?,
     stateColor: (Int) -> Color,
-    onConfigure: (JSONObject) -> Unit,
-    onRunNow: (JSONObject) -> Unit,
-    onToggle: (ScheduleRowModel, Boolean) -> Unit,
-    onReorder: (List<String>) -> Unit,
+    onConfigure: (String) -> Unit,
+    onRunNow: (String) -> Unit,
+    onToggle: (String, Boolean) -> Unit,
+    onReorder: (List<String>) -> Boolean,
     onDragging: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -106,10 +113,11 @@ fun ScheduleTable(
             BText(context.getString(R.string.schedule_column_enabled), 10f, Ui.Muted, Modifier.width(42.dp), padding = NoPadding, align = TextAlign.Center)
             BText(context.getString(R.string.schedule_column_settings), 10f, Ui.Muted, Modifier.width(30.dp), padding = NoPadding, align = TextAlign.Center)
         }
-        val byName = rows.associateBy { it.name }
-        val order = remember(rows.map { it.name }) { rows.map { it.name }.toMutableStateList() }
+        val byName = remember(rows) { rows.associateBy { it.name } }
+        val names = remember(rows) { rows.map { it.name } }
+        val order = remember(names) { names.toMutableStateList() }
         val heights = remember { mutableStateMapOf<String, Int>() }
-        val offsets = remember(rows.map { it.name }) { mutableMapOf<String, Animatable<Float, *>>() }
+        val offsets = remember(names) { mutableMapOf<String, Animatable<Float, *>>() }
         fun offset(name: String) = offsets.getOrPut(name) { Animatable(0f) }
         var dragging by remember { mutableStateOf<String?>(null) }
         var before by remember { mutableStateOf(emptyList<String>()) }
@@ -132,19 +140,24 @@ fun ScheduleTable(
             val from = order.indexOf(card)
             val y = listY()
             var target = from
+            var top = 0
             order.forEachIndexed { i, name ->
+                val height = heights[name] ?: rowHeight
+                val center = top + height / 2f
+                top += height
                 if (byName[name]?.enabled != byName[card]?.enabled) return@forEachIndexed
-                val center = top(name) + (heights[name] ?: 0) / 2f
                 if (i < from && y < center) target = minOf(target, i)
                 if (i > from && y > center) target = maxOf(target, i)
             }
             if (target == from) return
-            val oldTops = order.associateWith { top(it) }
+            // Every row crossed by the dragged card moves by exactly the card's height.
+            val height = (heights[card] ?: rowHeight).toFloat()
+            val delta = if (from < target) height else -height
             order.removeAt(from); order.add(target, card)
-            order.filter { it != card }.forEach { name ->
-                val delta = (oldTops.getValue(name) - top(name)).toFloat()
-                if (delta != 0f) scope.launch {
-                    val anim = offset(name)
+            for (i in minOf(from, target)..maxOf(from, target)) {
+                if (i == target) continue
+                val anim = offset(order[i])
+                scope.launch {
                     anim.snapTo(anim.value + delta)
                     anim.animateTo(0f, tween(160, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
                 }
@@ -152,10 +165,11 @@ fun ScheduleTable(
         }
         fun finish(drop: Boolean) {
             val y = listY()
-            val inside = y >= 0 && y <= order.sumOf { heights[it] ?: 0 }
-            if (drop && inside && order.toList() != before) {
-                try { onReorder(order.toList()) } catch (e: Exception) { order.clear(); order.addAll(before); dragging = null; onDragging(false); throw e }
-            } else if (order.toList() != before) { order.clear(); order.addAll(before) }
+            val inside = y >= 0 && y <= order.sumOf { heights[it] ?: rowHeight }
+            val after = order.toList()
+            if (after != before && (!drop || !inside || !onReorder(after))) {
+                order.clear(); order.addAll(before)
+            }
             scope.launch { offsets.values.forEach { it.snapTo(0f) } }
             dragging = null; onDragging(false)
         }
@@ -185,7 +199,7 @@ fun ScheduleTable(
                             Modifier.onSizeChanged { heights[name] = it.height }
                                 .graphicsLayer { translationY = offset(name).value; alpha = if (dragging == name) .28f else 1f },
                             handle = if (!draggable) Modifier else Modifier.onGloballyPositioned { handleCoords = it }
-                                .pointerInput(name) {
+                                .pointerInput(name, rows) {
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = { at ->
                                             if (dragging == null) {
@@ -219,7 +233,7 @@ fun ScheduleTable(
                     lift.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 600f))
                 }
                 val liftShape = RoundedCornerShape(14.dp)
-                TaskRow(row, draggable, stateColor, {}, {}, { _, _ -> }, Modifier.zIndex(1f)
+                TaskRow(row, draggable, stateColor, {}, {}, { _, _ -> }, Modifier.zIndex(1f).clearAndSetSemantics {}
                     .graphicsLayer { translationY = listY() - touchInRow; val sc = 1f + .035f * lift.value; scaleX = sc; scaleY = sc }
                     .softShadow(18.dp * lift.value, liftShape, 0.30f).clip(liftShape)
                     .border(1.5.dp, Ui.Blue.copy(alpha = .55f * lift.value), liftShape))
@@ -231,20 +245,18 @@ fun ScheduleTable(
 @Composable
 private fun TaskRow(
     row: ScheduleRowModel, draggable: Boolean, stateColor: (Int) -> Color,
-    onConfigure: (JSONObject) -> Unit, onRunNow: (JSONObject) -> Unit, onToggle: (ScheduleRowModel, Boolean) -> Unit,
+    onConfigure: (String) -> Unit, onRunNow: (String) -> Unit, onToggle: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier, handle: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val event = row.event
-    val title = event.getString("event_name")
-    var checked by remember(event) { mutableStateOf(event.getBoolean("enabled")) }
-    val fade = if (checked) 1f else .5f
+    val title = row.title
+    val fade = if (row.enabled) 1f else .5f
     Column(modifier.fillMaxWidth().background(Ui.Card)) {
         Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 66.dp).padding(horizontal = 6.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             if (draggable) Box(handle.size(24.dp, 48.dp).semantics { contentDescription = context.getString(R.string.accessibility_reorder_task, title) }, contentAlignment = Alignment.Center) {
                 BText("⠿", 20f, Ui.Muted, padding = NoPadding)
             }
-            BText(event.optInt("priority").toString(), 11f, Ui.Muted, Modifier.width(24.dp).alpha(fade), padding = NoPadding, align = TextAlign.Center)
+            BText(row.priority.toString(), 11f, Ui.Muted, Modifier.width(24.dp).alpha(fade), padding = NoPadding, align = TextAlign.Center)
             Column(Modifier.weight(1f).alpha(fade).padding(horizontal = 4.dp)) {
                 BText(title, 13f, weight = FontWeight.Medium, padding = PaddingValues(bottom = 4.dp), maxLines = 2)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -257,18 +269,16 @@ private fun TaskRow(
                 }
             }
             Row(Modifier.width(102.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(24.dp, 44.dp).clip(RoundedCornerShape(6.dp)).clickable { onRunNow(event) }
+                Box(Modifier.size(24.dp, 44.dp).clip(RoundedCornerShape(6.dp)).clickable { onRunNow(row.name) }
                     .semantics { contentDescription = context.getString(R.string.accessibility_run_task_now, title) }, contentAlignment = Alignment.Center) {
                     Icon(painterResource(R.drawable.ic_bolt), null, Modifier.size(16.dp), tint = Color(0xFFD99B12))
                 }
                 BText(row.nextText, 10.5f, stateColor(row.nextState), Modifier.width(78.dp), padding = PaddingValues(horizontal = 2.dp), maxLines = 2)
             }
-            CompactSwitch(checked, context.getString(R.string.accessibility_enable_task, title), Modifier.size(42.dp, 44.dp)) { value ->
-                val previous = checked
-                checked = value
-                try { onToggle(row, value) } catch (_: Exception) { checked = previous }
+            CompactSwitch(row.enabled, context.getString(R.string.accessibility_enable_task, title), Modifier.size(42.dp, 44.dp)) { value ->
+                onToggle(row.name, value)
             }
-            Box(Modifier.size(30.dp, 44.dp).clickable(remember { MutableInteractionSource() }, null) { onConfigure(event) }
+            Box(Modifier.size(30.dp, 44.dp).clickable(remember { MutableInteractionSource() }, null) { onConfigure(row.name) }
                 .semantics { contentDescription = context.getString(R.string.accessibility_configure_task, title) }, contentAlignment = Alignment.Center) {
                 BText("⚙\uFE0E", 20f, Ui.Muted, padding = NoPadding)
             }

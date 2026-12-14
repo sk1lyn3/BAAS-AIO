@@ -60,12 +60,8 @@ class TaskNotifications(private val context: Context) {
         runCatching {
             val store = ProfileStore(context)
             val selected = store.get(path.substringAfterLast('/'))
-            val events = store.events(selected)
-            selected.name to (ManualTasks.names + (0 until events.length()).associate {
-                val event = events.getJSONObject(it)
-                event.getString("func_name") to event.getString("event_name")
-            })
-        }.getOrDefault(path.substringAfterLast('/') to ManualTasks.names)
+            selected.name to ManualTasks.labels(store.events(selected))
+        }.getOrDefault(path.substringAfterLast('/') to emptyMap())
     }
     fun describe(snapshot: String, managed: Boolean, initialProfile: String?): Pair<String, String> {
         val value = JSONObject(snapshot)

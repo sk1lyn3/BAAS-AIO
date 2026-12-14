@@ -149,7 +149,7 @@ class SettingsPanel(private val context: Context, private val profileId: String,
     }
 
     @Composable
-    fun FloatingDirtyBar(modifier: Modifier = Modifier) {
+    fun FloatingDirtyBar(modifier: Modifier = Modifier, onSaved: () -> Unit = {}) {
         AnimatedVisibility(dirty, modifier = modifier,
             enter = slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(180)),
             exit = slideOutVertically(tween(160)) { it / 2 } + fadeOut(tween(140))) {
@@ -169,7 +169,10 @@ class SettingsPanel(private val context: Context, private val profileId: String,
                 BButton(context.getString(R.string.action_save), primary = true, flat = true, minHeight = 32.dp, minWidth = 0.dp,
                     padding = PaddingValues(horizontal = 12.dp), enabled = form.canEdit && form.dirty && valid) {
                     try {
-                        form.save(); manualPanels.values.forEach { it.refreshProfile() }; Toast.makeText(context, context.getString(R.string.status_saved), Toast.LENGTH_SHORT).show()
+                        form.save()
+                        onSaved()
+                        manualPanels.values.forEach { it.refreshProfile() }
+                        Toast.makeText(context, context.getString(R.string.status_saved), Toast.LENGTH_SHORT).show()
                     } catch (error: Exception) {
                         UiTheme.dialog(context).setMessage(error.message ?: context.getString(R.string.config_save_failed)).setPositiveButton(context.getString(R.string.action_ok), null).show()
                     }

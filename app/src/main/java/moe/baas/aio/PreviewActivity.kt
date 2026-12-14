@@ -101,7 +101,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var verified = false
     private var connectedDisplay = -1
     private var taskLabelProfile: String? = null
-    private var taskLabels: Map<String, String> = ManualTasks.names
+    private var taskLabels = emptyMap<String, String>()
     private val taskChanged: (String) -> Unit = {
         if (TaskRuntime.state != "paused") resuming = false
         updateScreenAwake()
@@ -355,12 +355,8 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
         val current = progress?.optString("currentTask")?.takeIf { it.isNotBlank() && it != "null" }
         val profile = progress?.optString("profile")?.takeIf { it.isNotBlank() && it != "null" }
         if (current != null && profile != taskLabelProfile) {
-            taskLabels = ManualTasks.names + runCatching {
-                val events = org.json.JSONArray(File(profile ?: "", "event.json").readText())
-                (0 until events.length()).associate {
-                    val event = events.getJSONObject(it)
-                    event.getString("func_name") to event.getString("event_name")
-                }
+            taskLabels = runCatching {
+                ManualTasks.labels(org.json.JSONArray(File(profile ?: "", "event.json").readText()))
             }.getOrDefault(emptyMap())
             taskLabelProfile = profile
         }

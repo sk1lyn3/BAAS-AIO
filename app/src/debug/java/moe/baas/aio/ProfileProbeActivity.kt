@@ -19,14 +19,15 @@ class ProfileProbeActivity : Activity() {
             val store = ProfileStore(this); store.initialize()
             if (intent.getStringExtra("action") == "toggle") {
                 val id = requireNotNull(intent.getStringExtra("profileId"))
+                val name = requireNotNull(intent.getStringExtra("task"))
+                store.setEnabled(id, name, intent.getBooleanExtra("enabled", false))
                 val events = store.events(store.get(id))
                 val index = (0 until events.length()).single {
-                    events.getJSONObject(it).getString("func_name") == intent.getStringExtra("task")
+                    events.getJSONObject(it).getString("func_name") == name
                 }
-                store.setEnabled(id, index, intent.getBooleanExtra("enabled", false))
                 File(filesDir, "profile-toggle-report.json").writeText(
                     JSONObject().put("state", "completed").put("profileId", id)
-                        .put("enabled", store.events(store.get(id)).getJSONObject(index).getBoolean("enabled")).toString())
+                        .put("enabled", events.getJSONObject(index).getBoolean("enabled")).toString())
                 finish(); return
             }
             val before = store.list(); val selected = store.selected().id
@@ -38,11 +39,12 @@ class ProfileProbeActivity : Activity() {
             val config = File(original.path, "config.json").readText()
             val events = store.events(original)
             val task = events.getJSONObject(0); val old = task.getBoolean("enabled")
+            val name = task.getString("func_name")
             val nextTick = task.get("next_tick"); val priority = task.get("priority")
-            store.setEnabled(original.id, 0, !old)
+            store.setEnabled(original.id, name, !old)
             val changed = store.events(original).getJSONObject(0)
             check(changed.getBoolean("enabled") == !old && changed.get("next_tick") == nextTick && changed.get("priority") == priority)
-            store.setEnabled(original.id, 0, old)
+            store.setEnabled(original.id, name, old)
             check(File(original.path, "config.json").readText() == config)
             val output = ByteArrayOutputStream(); store.exportZip(original.id, output)
             val roundTrip = store.importZip(ByteArrayInputStream(output.toByteArray())).single()
@@ -66,9 +68,9 @@ class ProfileProbeActivity : Activity() {
             check(store.list().size == count)
             TaskRuntime.publish("running", "Profile store verification")
             try {
-                store.setEnabled(original.id, 0, !old)
+                store.setEnabled(original.id, name, !old)
                 check(store.events(original).getJSONObject(0).getBoolean("enabled") == !old)
-                store.setEnabled(original.id, 0, old)
+                store.setEnabled(original.id, name, old)
             } finally { TaskRuntime.publish("idle", "Profile store verification finished") }
             store.select(selected)
             report.put("state", "completed").put("roundTripPreserved", true).put("schedulePreserved", true)

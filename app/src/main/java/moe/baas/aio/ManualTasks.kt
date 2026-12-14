@@ -1,9 +1,15 @@
 package moe.baas.aio
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** WebUI's explicit task buttons; execution is delegated to upstream solve(). */
 object ManualTasks {
+    fun labels(events: JSONArray) = (0 until events.length()).associate {
+        val event = events.getJSONObject(it)
+        event.getString("func_name") to event.getString("event_name")
+    }
+
     fun displayName(task: String, labels: Map<String, String>): String =
         if (task == "restart") "检查/恢复游戏" else labels[task] ?: names[task] ?: task
 
