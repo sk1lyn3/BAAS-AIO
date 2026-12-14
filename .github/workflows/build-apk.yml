@@ -61,6 +61,7 @@ jobs:
         run: |
           python3 aio/tools/ocr_runtime.py "$GITHUB_WORKSPACE/ocr-runtime" --download
       - name: Build APK
+        id: build
         env:
           APK_VARIANT: ${{ inputs.variant }}
           OCR_RUNTIME: ${{ github.workspace }}/ocr-runtime
@@ -81,6 +82,14 @@ jobs:
           fi
           aio/tools/build_apk.sh "$GITHUB_WORKSPACE/aio/baas-core" "$APK_VARIANT" HEAD
           cat "$APK_OUTPUT_DIR/build-info.json" >> "$GITHUB_STEP_SUMMARY"
+          jq -r 'select(.r8) | "mapping=\(.r8Mapping)"' "$APK_OUTPUT_DIR/build-info.json" >> "$GITHUB_OUTPUT"
+      - name: Archive R8 mapping
+        if: steps.build.outputs.mapping != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: baas-aio-r8-${{ github.run_number }}
+          path: aio/${{ steps.build.outputs.mapping }}
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: baas-aio-${{ inputs.variant }}-${{ github.run_number }}

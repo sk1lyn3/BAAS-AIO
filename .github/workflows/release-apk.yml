@@ -90,6 +90,7 @@ jobs:
         run: |
           python3 aio/tools/ocr_runtime.py "$GITHUB_WORKSPACE/ocr-runtime" --download
       - name: Build signed Release and Debug APKs
+        id: build
         env:
           OCR_RUNTIME: ${{ github.workspace }}/ocr-runtime
           APK_OUTPUT_DIR: ${{ github.workspace }}/apk-artifacts
@@ -112,6 +113,14 @@ jobs:
             cp "$APK_OUTPUT_DIR/build-info.json" "$APK_OUTPUT_DIR/build-info-$variant.json"
             cat "$APK_OUTPUT_DIR/build-info.json" >> "$GITHUB_STEP_SUMMARY"
           done
+          jq -r 'select(.r8) | "mapping=\(.r8Mapping)"' "$APK_OUTPUT_DIR/build-info-release.json" >> "$GITHUB_OUTPUT"
+      - name: Archive R8 mapping
+        if: steps.build.outputs.mapping != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: baas-aio-r8-${{ inputs.tag }}
+          path: aio/${{ steps.build.outputs.mapping }}
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: baas-aio-${{ inputs.tag }}

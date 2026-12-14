@@ -94,7 +94,9 @@ debug 版也认这些变量，提供了就用你的密钥签。
 
 ### R8 与崩溃日志
 
-`tools/build_apk.sh` 将开启 R8 的 release 包对应的映射表保存在 `artifacts/r8/<签名后 APK 的 SHA-256>.mapping.txt.gz`，路径记录在 `build-info.json` 的 `r8Mapping` 中。请按 APK 留存对应文件，解压后可用 Retrace 还原崩溃堆栈。映射表与 APK 分开存放，当前工作流只上传 APK 产物目录。
+`tools/build_apk.sh` 将开启 R8 的 release 包对应的映射表保存在 `artifacts/r8/<签名后 APK 的 SHA-256>.mapping.txt.gz`，路径记录在 `build-info.json` 的 `r8Mapping` 中。请按 APK 留存对应文件，解压后可用 Retrace 还原崩溃堆栈。
+
+GitHub Actions 构建和发版时会把映射表单独归档为 `baas-aio-r8-<运行编号>` 或 `baas-aio-r8-<版本标签>`，保留期沿用仓库设置。Release 页面只附 APK。
 
 Python 按名称调用的 Android 类、Shizuku 服务入口和 JNI 构造函数在 `app/proguard-rules.pro` 中保留。改动这些接口时检查规则，并用 release 包验证任务导入、虚拟屏和 OCR。只更新 Core 内的任务和资源时通常无需修改规则。
 
