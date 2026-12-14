@@ -1,3 +1,5 @@
+[v1.4.0 已发布](https://github.com/sk1lyn3/BAAS-AIO/releases/tag/v1.4.0)
+
 ## 新的功能
 
 - 支持自动推进活动回顾剧情。
