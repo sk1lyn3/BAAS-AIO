@@ -83,7 +83,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
     protected var takeoverVisible by mutableStateOf(false)
     protected var takeoverEnabled by mutableStateOf(false)
     protected var takeoverText by mutableStateOf("")
-    /** Debug-only frame capture: null hides the button, false keeps it visible but disabled while a capture runs. */
+    /** Hide the button until the preview is ready and disable it while saving a frame. */
     protected var captureEnabled by mutableStateOf<Boolean?>(null)
     private var capturing = false
     @Volatile private var resuming = false
@@ -337,7 +337,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
     private fun updateControls() {
         if (closed) return
         takeoverVisible = TaskRuntime.isActive
-        if (BuildConfig.DEBUG) captureEnabled = when { capturing -> false; ready -> true; else -> null }
+        captureEnabled = when { capturing -> false; ready -> true; else -> null }
         takeoverEnabled = ready && !resuming && TaskRuntime.state in setOf("running", "paused")
         takeoverText = previewMessage(when {
             resuming -> "Resuming…"
@@ -453,7 +453,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (closed) return
         worker.execute { try { broker?.setPreviewSurface(null, previewOwner) } catch (e: Throwable) { failure(e) } }
     }
-    /** Saves the current game frame to Pictures/BAAS (debug builds). */
+    /** Saves the current game frame to Pictures/BAAS. */
     protected fun captureFrame() {
         val service = broker
         if (capturing || !ready || service == null) return
