@@ -147,6 +147,8 @@ object TilePicker {
         val keepSelectedVisible: Boolean = false,
         /** Show loading inside the card area; data controls stay disabled until replaced. */
         val loadingText: String? = null,
+        /** A separate control below each selected portrait. All cells in its row reserve the same space. */
+        val selectedFooter: ((index: Int) -> View)? = null,
     )
 
     /** Handle returned by [build], for embedding: read/replace the selection without rebuilding. */
@@ -251,6 +253,9 @@ object TilePicker {
         }
         val cols = options.columns.coerceAtLeast(1)
         val grid = UiTheme.column(context)
+        val footerHeight = dp(28)
+        val footerGap = dp(4)
+        var footerRows = 0
         fun createTile(index: Int): LinearLayout {
             var i = index
             var item = items[i]
@@ -303,6 +308,10 @@ object TilePicker {
                 }
                 isClickable = true
             }
+            val cell = if (cover && options.selectedFooter != null) UiTheme.column(context).apply {
+                addView(tile, LinearLayout.LayoutParams(-1, -2))
+            } else tile
+            var footer: View? = null
             var paintedIndex = -1
             var paintedPriority = -1
             var paintedDim = false
@@ -310,13 +319,19 @@ object TilePicker {
                 val priority = if (!selected[i]) 0 else (order?.indexOf(i) ?: 0) + 1
                 if (!cover || paintedIndex != i || paintedPriority != priority || paintedDim != dimFor(i)) {
                     paint(i, tile, name, sub, item.caption, selected[i])
+                    if (cover && options.selectedFooter != null) {
+                        footer?.let(cell::removeView)
+                        footer = if (!selected[i]) null else options.selectedFooter.invoke(i).also {
+                            cell.addView(it, LinearLayout.LayoutParams(-1, footerHeight).apply { topMargin = footerGap })
+                        }
+                    }
                     paintedIndex = i
                     paintedPriority = priority
                     paintedDim = dimmed[i]
                 }
             }
             if (cover) {
-                tile.tag = CoverBinding { next ->
+                cell.tag = CoverBinding { next ->
                     if (painters[i] === repaint) painters[i] = null
                     i = next; item = items[i]
                     portrait!!.bind(item)
@@ -344,7 +359,7 @@ object TilePicker {
                 }
                 changed()
             }
-            return tile
+            return cell
         }
         // Large portrait rosters recycle visible cards; the compact text/icon picker stays unchanged.
         val tiles = if (cover) emptyList() else items.indices.map(::createTile)
@@ -356,7 +371,13 @@ object TilePicker {
             override fun hasStableIds() = true
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
                 (convertView ?: createTile(filtered[position])).also {
-                    (it.tag as CoverBinding).bind(filtered[position])
+                    val index = filtered[position]
+                    (it.tag as CoverBinding).bind(index)
+                    if (options.selectedFooter != null) {
+                        // GridView lays out the next row from the last cell, which may be unselected.
+                        val blank = position / cols < footerRows && !selected[index]
+                        it.setPadding(0, 0, 0, if (blank) footerHeight + footerGap else 0)
+                    }
                 }
         }
         fun viewportHeight(heightMeasureSpec: Int): Int {
@@ -370,7 +391,7 @@ object TilePicker {
                 val cell = (width - dp(5) * (cols - 1)) / cols
                 val height = maxOf(((cell - dp(4)) / options.imageAspectRatio!!).toInt() + dp(4), dp(options.tileMinHeight))
                 val rows = (filtered.size + cols - 1) / cols
-                val desired = rows * height + maxOf(0, rows - 1) * dp(5)
+                val desired = rows * height + maxOf(0, rows - 1) * dp(5) + footerRows * (footerHeight + footerGap)
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(
                     minOf(desired, viewportHeight(heightMeasureSpec)), MeasureSpec.EXACTLY))
             }
@@ -397,7 +418,10 @@ object TilePicker {
             val orderChanged = result != filtered
             filtered = result
             if (covers != null) {
-                if (orderChanged) adapter.notifyDataSetChanged()
+                // Selected stages are pinned first, even when filtering. The order can stay the
+                // same when the first unselected portrait is tapped, but the gaps still change.
+                if (options.selectedFooter != null) footerRows = (pinned.size + cols - 1) / cols
+                if (orderChanged || options.selectedFooter != null) adapter.notifyDataSetChanged()
                 if (resetScroll) covers.setSelection(0)
             } else {
                 // Reuse small text/icon tiles while keeping their original selection indices.

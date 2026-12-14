@@ -49,6 +49,21 @@ class HardStagesTest {
         assertEquals("manual,14-3-3", HardStages.update("manual", listOf("14-3")))
     }
 
+    @Test fun countsAreBoundToStagesAndPreserveUntouchedManualEntries() {
+        val original = " 014-3-1，manual,20-3-max,5-1-2,5-1-1"
+        val runs = HardStages.counts(original)
+        assertEquals(mapOf("14-3" to 1, "20-3" to 3, "5-1" to 3), runs)
+        val selection = runs.keys.toList()
+        assertEquals(original, HardStages.update(original, selection, runs))
+        assertEquals("14-3-2,manual,20-3-max,5-1-2,5-1-1,6-2-1",
+            HardStages.update(original, selection + "6-2", mapOf("14-3" to 2, "6-2" to 1)))
+        assertEquals(" 014-3-1,manual,20-3-2,5-1-1",
+            HardStages.update(original, selection, mapOf("20-3" to 2, "5-1" to 1)))
+        for (count in listOf(0, 4)) assertThrows(IllegalArgumentException::class.java) {
+            HardStages.update("", listOf("1-1"), mapOf("1-1" to count))
+        }
+    }
+
     @Test fun invalidDropTablesAreRejected() {
         for (text in listOf("""{"10006":["14-4"]}""", """{"10006":["14-3"],"10002":["14-3"]}""")) {
             assertThrows(IllegalArgumentException::class.java) { HardStages.read(text) }
@@ -85,6 +100,9 @@ class HardStagesTest {
                 onManual = { fail("Unexpected manual fallback") }, onDone = { result = it })
             val dialog = ShadowDialog.getLatestDialog() as AlertDialog
             val root = dialog.window!!.decorView
+            // The recycled portrait registers its selection updates on window attachment.
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(root.isAttachedToWindow)
             root.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(1800, View.MeasureSpec.AT_MOST))
             root.layout(0, 0, 900, root.measuredHeight)
@@ -111,10 +129,19 @@ class HardStagesTest {
             assertTrue(nodes.single { it.contentDescription == "14-3，伊织" }.checked())
             val other = nodes.single { it.contentDescription == "20-3，伊织" }
             assertFalse(other.checked())
+            fun control(text: String) = root.nodes().single { it.contentDescription == text }
+            assertFalse(control("减少14-3 扫荡次数").isEnabled)
+            assertTrue(root.nodes().none { it.contentDescription == "减少20-3 扫荡次数" })
             other.performClick()
+            assertFalse(control("增加20-3 扫荡次数").isEnabled)
+            control("减少20-3 扫荡次数").performClick()
+            control("增加14-3 扫荡次数").performClick()
+            control("减少14-3 扫荡次数").performClick()
+            root.nodes().filterIsInstance<android.widget.EditText>().single().setText("Iori")
+            assertTrue(other.checked())
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
-            assertEquals("14-3-1,20-3-3", result)
+            assertEquals("14-3-1,20-3-2", result)
         } finally { cache.set(null, previous) }
     }
 

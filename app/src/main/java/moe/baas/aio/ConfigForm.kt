@@ -264,7 +264,7 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
         val key = field.getString("key"); val value = draft.get(key)
         if (key == "hardPriority") {
             StudentPicker.showHard(context, context.getString(R.string.hard_stage_picker), value.toString(),
-                onManual = { editText(field, value) }, onDone = { safely { set(field, it) } })
+                onManual = { editText(field, it) }, onDone = { safely { set(field, it) } })
             return
         }
         if (key == "lesson_favorStudent") {

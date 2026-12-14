@@ -174,6 +174,40 @@ class TilePickerTest {
         assertTrue(portrait.measuredHeight > portrait.measuredWidth)
     }
 
+    @Test fun separateFootersReserveOnlySelectedRowsWithoutShrinkingPortraits() {
+        val context = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val items = List(12) { TileItem("stage $it") }
+        val handle = TilePicker.build(context, items, BooleanArray(items.size), TilePicker.Options(
+            imageAspectRatio = 404f / 456f, keepSelectedVisible = true, bulkActions = false,
+            selectedFooter = { UiTheme.text(context, "runs $it") }))
+        val root = handle.view
+        context.setContentView(root)
+        val grid = root.children().filterIsInstance<GridView>().single()
+        fun layout() {
+            root.measure(View.MeasureSpec.makeMeasureSpec(UiTheme.dp(context, 320), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1600, View.MeasureSpec.AT_MOST))
+            root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+        }
+        layout()
+        val height = root.tile("stage 0").height
+        val normal = grid.getChildAt(0).height
+        for (count in listOf(1, 4, 5, 4, 0)) {
+            handle.set(BooleanArray(items.size) { it < count })
+            layout()
+            val cells = (0 until grid.childCount).map { grid.getChildAt(it) }
+            assertTrue(cells.size >= 9)
+            assertEquals(count, root.children().filterIsInstance<TextView>().count { it.text.startsWith("runs ") })
+            cells.forEachIndexed { i, cell ->
+                val portrait = root.tile("stage $i")
+                assertEquals(height, portrait.height)
+                assertEquals(cells[i / 4 * 4].height, cell.height)
+                val rowHasSelection = i / 4 * 4 < count
+                assertEquals(rowHasSelection, cell.height > normal)
+                if (i < count) assertTrue(root.button("runs $i").top > portrait.bottom)
+            }
+        }
+    }
+
     @Test fun largePortraitRosterCreatesVisibleCardsAndRebindsSearchResults() {
         val context = Robolectric.buildActivity(Activity::class.java).setup().get()
         val roster = (0 until 284).map { TileItem("Student $it", image = ColorDrawable(Color.RED)) }
