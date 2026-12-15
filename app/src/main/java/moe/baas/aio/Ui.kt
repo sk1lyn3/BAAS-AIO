@@ -50,7 +50,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.material.icons.Icons
@@ -413,12 +418,16 @@ fun SettingsCard(title: String, modifier: Modifier = Modifier, subtitle: String?
 
 
 /** Paint [color] outside a rounded rect (for views that ignore clipping, e.g. SurfaceView). */
-fun Modifier.roundedMask(radius: Dp, color: Color): Modifier = this.drawWithContent {
-    drawContent()
-    val r = radius.toPx()
-    val outer = androidx.compose.ui.graphics.Path().apply { addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height)) }
-    val inner = androidx.compose.ui.graphics.Path().apply {
-        addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, size.width, size.height, androidx.compose.ui.geometry.CornerRadius(r, r)))
+fun Modifier.roundedMask(color: Color, radius: () -> Dp): Modifier = drawWithCache {
+    val frame = Rect(Offset.Zero, size)
+    val mask = Path()
+    onDrawWithContent {
+        drawContent()
+        // Even-odd fill leaves the middle open without a path difference operation on each frame.
+        mask.reset()
+        mask.fillType = PathFillType.EvenOdd
+        mask.addRect(frame)
+        mask.addRoundRect(RoundRect(frame, CornerRadius(radius().toPx())))
+        drawPath(mask, color)
     }
-    drawPath(androidx.compose.ui.graphics.Path.combine(androidx.compose.ui.graphics.PathOperation.Difference, outer, inner), color)
 }

@@ -28,6 +28,7 @@ class LandscapeLayoutTest {
         rule.waitForIdle()
         assertEquals(Configuration.ORIENTATION_LANDSCAPE, a.resources.configuration.orientation)
         val root = rule.onNodeWithTag("home-landscape").getUnclippedBoundsInRoot()
+        rule.onNodeWithTag("preview-handle").assertDoesNotExist()
         val pane = rule.onNodeWithTag("preview-pane").getUnclippedBoundsInRoot()
         val ratio = (pane.right - pane.left) / (root.right - root.left)
         assertTrue("preview pane ratio $ratio", ratio in 0.40f..0.55f)

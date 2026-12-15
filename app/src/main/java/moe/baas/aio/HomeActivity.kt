@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,7 +57,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.shape.CircleShape
@@ -485,31 +483,24 @@ class HomeActivity : PreviewActivity() {
                     safely { startActivity(Intent(this@HomeActivity, ProfileActivity::class.java)) }
                 }
             }
-            val gameShown = previewAvailable && previewGameRunning
-            Box((if (landscape) Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp) else Modifier.fillMaxWidth().padding(start = 3.dp, top = 6.dp, end = 3.dp).aspectRatio(16 / 9f))
-                .softShadow(10.dp, RoundedCornerShape(16.dp), 0.22f)
-                .background(if (gameShown) Ui.Pale else Color(0xFF060B14), RoundedCornerShape(16.dp))) {
-                SurfaceHost(surfaceHost, Modifier.fillMaxSize())
-                // A SurfaceView ignores Compose clipping, so round its corners by painting the backdrop over them.
-                Box(Modifier.fillMaxSize().roundedMask(16.dp, Ui.BgTop))
-                if (!previewAvailable) {
-                    val ready = shizuku == ShizukuAccess.State.READY
-                    Box(Modifier.fillMaxSize().then(if (!ready) Modifier.clickable(remember { MutableInteractionSource() }, null) { requestShizukuAccess() } else Modifier),
-                        contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.size(44.dp).drawBehind {
-                                drawCircle(Color.White.copy(alpha = .22f), size.minDimension / 2, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
-                                drawCircle(Ui.PreviewRing.copy(alpha = .5f), size.minDimension / 2 - 7.dp.toPx(), style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
-                            })
-                            BText(if (ready) getString(R.string.preview_game_not_started) else "${shizuku.label}\n${shizuku.action}", 13f, Color(0xFFB8C7D6), align = TextAlign.Center)
-                        }
-                    }
+            if (landscape) {
+                val gameShown = previewAvailable && previewGameRunning
+                Box(Modifier.fillMaxWidth().weight(1f).padding(top = 4.dp)
+                    .softShadow(10.dp, RoundedCornerShape(16.dp), 0.22f)
+                    .background(if (gameShown) Ui.Pale else Color(0xFF060B14), RoundedCornerShape(16.dp))) {
+                    SurfaceHost(surfaceHost, Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().roundedMask(Ui.BgTop) { 16.dp })
+                    if (!previewAvailable) PreviewPlaceholder(shizuku, ::requestShizukuAccess)
+                    androidx.compose.material3.Text(statusText, Modifier.padding(8.dp)
+                        .background(Color(0x99060B14), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = textStyle(11f, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (landscape) androidx.compose.material3.Text(statusText, Modifier.padding(8.dp).background(Color(0x99060B14), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp), style = textStyle(11f, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            } else PortraitPreview(surfaceHost, previewAvailable, shizuku, getPreferences(MODE_PRIVATE),
+                ::requestShizukuAccess) { CompactStatus() }
             val buttonHeight = if (landscape) 32.dp else 34.dp
-            Row(Modifier.fillMaxWidth().homeItem().padding(start = if (landscape) 8.dp else 0.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically,
+            val toolbar = if (landscape) Modifier.homeItem().padding(start = 8.dp).height(44.dp)
+                else Modifier.padding(start = 3.dp, end = 3.dp, bottom = 6.dp).height(36.dp)
+            Row(toolbar.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
                 PreviewAction(painterResource(R.drawable.ic_fullscreen), getString(R.string.preview_expand), previewAvailable) {
                     safely { startActivity(Intent(this@HomeActivity, PreviewActivity::class.java)) }
@@ -531,6 +522,51 @@ class HomeActivity : PreviewActivity() {
                     padding = PaddingValues(horizontal = 8.dp), description = getString(R.string.preview_panel_off)) { closePhysicalDisplay() }
             }
         }
+    }
+
+    @Composable
+    private fun CompactStatus() {
+        val progress = LiveTask.progress
+        val active = TaskRuntime.isActive
+        val managed = ManagedMode.enabled
+        val state = TaskRuntime.state
+        val running = profileNames[progress?.optString("profile")?.substringAfterLast('/')]
+        val waiting = (managed && !active) || (state == "running" && progress?.optString("phase") == "idle")
+        val title: String
+        var detail = ""
+        var dot = Ui.PreviewAccent
+        var time: String? = null
+        when {
+            shizuku != ShizukuAccess.State.READY -> {
+                title = shizuku.label
+                detail = shizuku.action
+            }
+            waiting -> {
+                val next = if (active) ((progress?.optDouble("nextWakeAt") ?: 0.0) * 1000).toLong() else ManagedMode.nextWakeAt
+                val name = if (active) running else profileNames[ManagedMode.nextProfileId]
+                title = if (next > 0 || !managed) getString(R.string.status_wait_next_task) else ManagedMode.phase
+                detail = name?.let { getString(R.string.preview_next_profile, it) } ?: getString(if (managed) R.string.managed_active else R.string.status_running)
+                if (next > 0) time = remember(next) {
+                    SimpleDateFormat(if (android.text.format.DateUtils.isToday(next)) "HH:mm" else "MM-dd HH:mm", Locale.getDefault()).format(Date(next))
+                }
+            }
+            active -> {
+                val label = getString(when (state) {
+                    "starting" -> R.string.status_starting
+                    "pausing" -> R.string.status_pausing
+                    "paused" -> R.string.preview_manual_control
+                    "stopping" -> R.string.status_stopping
+                    else -> if (managed) R.string.managed_active else R.string.status_executing
+                })
+                val task = progress?.optString("currentTask")?.takeIf { it.isNotBlank() && it != "null" }
+                title = task?.let { ManualTasks.displayName(it, taskNames) } ?: label
+                detail = listOfNotNull(running, label.takeIf { task != null }).joinToString(" · ")
+                dot = if (state == "paused" || state == "pausing") Color(0xFFFFC857) else Color(0xFF3EE6A8)
+            }
+            previewAvailable -> title = getString(R.string.preview_manual_control)
+            else -> title = getString(R.string.preview_game_not_started)
+        }
+        PreviewSummary(title, detail, dot, time)
     }
 
     @Composable
