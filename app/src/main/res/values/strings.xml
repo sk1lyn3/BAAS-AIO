@@ -205,6 +205,7 @@
     <string name="preview_collapse">收起预览</string>
     <string name="preview_unfold">展开预览画面</string>
     <string name="preview_next_profile">下一配置 · %1$s</string>
+    <string name="preview_next_task">下一任务 · %1$s</string>
     <string name="preview_expand">展开预览</string>
     <string name="preview_start_game">启动游戏</string>
     <string name="preview_close_game">关闭游戏</string>

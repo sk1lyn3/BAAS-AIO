@@ -13,6 +13,7 @@ from companion_device import CompanionCommandException, CompanionDevice
 from core_loader import prepare
 from android_bindings import AndroidOcr, bind_schedule_file, bind_task_progress
 from failure_logs import append_workflow_log
+from managed_schedule import next_allowed
 
 
 def run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile_path=None,
@@ -23,6 +24,25 @@ def run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile_
         return _run(files_dir, bridge, native, gate, cycles, task, profile_path, manual_task, options_json)
     finally:
         store.endConfigUse()
+
+
+def idle_schedule(scheduler, task):
+    enabled = (e for e in scheduler._event_config if e["enabled"])
+    if task != "core_profile":
+        return {"nextWakeAt": min((e["next_tick"] for e in enabled), default=None)}
+
+    # Preview the running profile's own schedule, even if the user is browsing another one.
+    now = time.time()
+    candidates = []
+    for event in enabled:
+        tick = max(now, event["next_tick"])
+        if event["disabled_time_range"]:
+            tick = next_allowed(event, tick, scheduler)
+        if tick is not None:
+            candidates.append((tick, event))
+    # BAAS runs simultaneous tasks in priority order, preserving file order for equal priorities.
+    tick, event = min(candidates, key=lambda item: (item[0], item[1]["priority"]), default=(None, None))
+    return {"nextWakeAt": tick, "nextTaskName": event["event_name"] if event else ""}
 
 
 def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile_path=None,
@@ -323,11 +343,10 @@ def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile
                     bridge.stopGame(self.package_name)
                     ocr.stop(); bridge.close(); self.active = False
                 report["idleEntries"] += 1
-                enabled = [e for e in self.scheduler._event_config if e["enabled"]]
                 task_counts.clear()
                 progress({"phase": "idle", "profile": profile_path,
                           "currentTask": None, "idleEntries": report["idleEntries"],
-                          "nextWakeAt": min((e["next_tick"] for e in enabled), default=None)})
+                          **idle_schedule(self.scheduler, task)})
                 if task == "core_once" or (cycles and report.get("scheduledTasks", 0) >= cycles):
                     report["state"] = "completed"; self.flag_run = False
 

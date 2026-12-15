@@ -543,9 +543,14 @@ class HomeActivity : PreviewActivity() {
             }
             waiting -> {
                 val next = if (active) ((progress?.optDouble("nextWakeAt") ?: 0.0) * 1000).toLong() else ManagedMode.nextWakeAt
-                val name = if (active) running else profileNames[ManagedMode.nextProfileId]
                 title = if (next > 0 || !managed) getString(R.string.status_wait_next_task) else ManagedMode.phase
-                detail = name?.let { getString(R.string.preview_next_profile, it) } ?: getString(if (managed) R.string.managed_active else R.string.status_running)
+                detail = if (managed) {
+                    val name = if (active) running else profileNames[ManagedMode.nextProfileId]
+                    name?.let { getString(R.string.preview_next_profile, it) } ?: getString(R.string.managed_active)
+                } else {
+                    progress?.optString("nextTaskName")?.takeIf { it.isNotBlank() }
+                        ?.let { getString(R.string.preview_next_task, it) }.orEmpty()
+                }
                 if (next > 0) time = remember(next) {
                     SimpleDateFormat(if (android.text.format.DateUtils.isToday(next)) "HH:mm" else "MM-dd HH:mm", Locale.getDefault()).format(Date(next))
                 }

@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -85,6 +87,28 @@ class PortraitPreviewTest {
         assertEquals(original, height(), 1f)
         panel.performTouchInput { click() }
         assertEquals(1, requests)
+    }
+
+    @Test fun longNextTaskEllipsizesWithoutTruncatingTheTime() {
+        val name = context.getString(R.string.preview_next_task, "特别委托与活动关卡扫荡".repeat(4))
+        val time = "12-16 23:55"
+        val host = FrameLayout(context)
+        rule.setContent {
+            PortraitPreview(host, true, ShizukuAccess.State.READY, prefs, {}) {
+                PreviewSummary("等待下次任务", name, Ui.PreviewAccent, time)
+            }
+        }
+        handle.performClick()
+        fun layout(text: String): TextLayoutResult {
+            val result = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(text).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(result) }
+            return result.single()
+        }
+        val label = layout(name)
+        assertEquals(1, label.lineCount)
+        assertTrue(label.isLineEllipsized(0))
+        assertFalse(layout(time).isLineEllipsized(0))
     }
 
     @Test fun dragAndReenterPortraitRestoreTheLastSettledPosition() {
