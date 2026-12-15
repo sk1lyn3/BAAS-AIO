@@ -92,18 +92,13 @@ class TaskService : Service() {
             failStart("Grant Shizuku permission first"); return
         }
         connectionRequested = true
-        try { Shizuku.bindUserService(args, connection) }
+        try { BrokerConnections.bind(this, connection) }
         catch (error: Exception) { failStart("Shizuku connection failed: ${error.message}") }
     }
-    private val args by lazy { SocketBroker.serviceArgs(this) }
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             main.removeCallbacks(bindTimeout)
-            if (destroyed) {
-                // Do not modify Shizuku's connection set from inside its callback.
-                main.post { Shizuku.unbindUserService(args, this, false) }
-                return
-            }
+            if (destroyed) return
             binding = false
             if (launched) return
             launched = true; broker = ISocketBroker.Stub.asInterface(binder)
@@ -308,7 +303,7 @@ class TaskService : Service() {
         main.removeCallbacks(bindTimeout); main.removeCallbacks(activityPulse)
         Shizuku.removeBinderReceivedListener(received)
         if (TaskRuntime.isActive) gate.requestStop()
-        if (broker != null || connectionRequested) Shizuku.unbindUserService(args, connection, false)
+        BrokerConnections.unbind(this, connection)
         super.onDestroy()
     }
 }

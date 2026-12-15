@@ -23,7 +23,6 @@ class MainActivity : Activity() {
     private var companionBroker: ISocketBroker? = null
     private var companionMode = false
     private var ocrMode = false
-    private val serviceArgs by lazy { SocketBroker.serviceArgs(this) }
     private val permissionListener = Shizuku.OnRequestPermissionResultListener { code, result ->
         if (code == 101) {
             if (result == PackageManager.PERMISSION_GRANTED) connectCompanion()
@@ -99,7 +98,7 @@ class MainActivity : Activity() {
         }
         binding = true
         output.text = getString(R.string.debug_connecting_middleware)
-        Shizuku.bindUserService(serviceArgs, connection)
+        BrokerConnections.bind(this, connection)
     }
 
     private fun runProbe(broker: ISocketBroker?) {
@@ -145,7 +144,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener)
         Shizuku.removeBinderReceivedListener(binderListener)
-        if (companionBroker != null || binding) Shizuku.unbindUserService(serviceArgs, connection, false)
+        BrokerConnections.unbind(this, connection)
         super.onDestroy()
     }
 }

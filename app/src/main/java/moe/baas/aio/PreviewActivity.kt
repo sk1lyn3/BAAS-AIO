@@ -64,7 +64,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (binding && !closed) {
             connectionCheckPending = false
             binding = false
-            try { Shizuku.unbindUserService(args, connection, false) } catch (_: Exception) { }
+            BrokerConnections.unbind(this, connection)
             statusText = getString(R.string.companion_timeout_retry)
             UiNotice.show(this, getString(R.string.companion_timeout), getString(R.string.action_retry), error = true) { requestShizukuAccess() }
             TaskRuntime.appendLog(3, "Companion connection timed out")
@@ -109,7 +109,6 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
         if (!closed && fullscreenPreview && TaskRuntime.isActive) updateStatus("")
         if (!closed && broker != null) refreshDisplay(false)
     }
-    private val args by lazy { SocketBroker.serviceArgs(this) }
     private val permission = Shizuku.OnRequestPermissionResultListener { code, result ->
         if (code == 102) runOnUiThread {
             permissionPending = false
@@ -134,11 +133,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             connectionHandler.removeCallbacks(connectionTimeout)
             binding = false
-            if (closed) {
-                // Shizuku iterates its connection set while invoking this callback.
-                connectionHandler.post { Shizuku.unbindUserService(args, this, false) }
-                return
-            }
+            if (closed) return
             if (broker?.asBinder() == binder) return
             broker = ISocketBroker.Stub.asInterface(binder)
             checkShizukuConnection()
@@ -322,7 +317,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
             binding = true
             statusText = previewMessage("Connecting Companion…")
             connectionHandler.postDelayed(connectionTimeout, 15000)
-            Shizuku.bindUserService(args, connection)
+            BrokerConnections.bind(this, connection)
         } catch (error: Exception) {
             binding = false; connectionHandler.removeCallbacks(connectionTimeout)
             failure(error)
@@ -519,7 +514,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
                 // The daemon owns the display; closing a preview never stops background work.
             } catch (e: Throwable) { failure(e) }
             finally {
-                runOnUiThread { if (broker != null || binding) Shizuku.unbindUserService(args, connection, false) }
+                runOnUiThread { BrokerConnections.unbind(this, connection) }
             }
         }
         worker.shutdown()
