@@ -1,6 +1,7 @@
 package moe.baas.aio
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -209,6 +210,27 @@ object TilePicker {
             changed()
         }
 
+        // A short, wide dialog can keep search, attributes and the selection count on one line.
+        val controls = if (!cover || options.searchHint == null || options.filters.isEmpty() || options.bulkActions) root
+            else object : LinearLayout(context) {
+                init { orientation = VERTICAL; gravity = Gravity.CENTER_VERTICAL }
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val inline = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                        MeasureSpec.getSize(widthMeasureSpec) >= dp(432)
+                    if (inline != (orientation == HORIZONTAL)) {
+                        orientation = if (inline) HORIZONTAL else VERTICAL
+                        for (i in 0 until childCount) {
+                            val params = getChildAt(i).layoutParams as LayoutParams
+                            params.width = if (!inline) -1 else if (i < 2) 0 else -2
+                            params.weight = if (!inline || i > 1) 0f else if (i == 0) .46f else .54f
+                            params.leftMargin = if (inline && i > 0) dp(8) else 0
+                            params.bottomMargin = if (inline) 0 else dp(6)
+                        }
+                        setPadding(0, 0, 0, if (inline) dp(6) else 0)
+                    }
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                }
+            }.also { root.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         val head = UiTheme.row(context, Gravity.CENTER_VERTICAL).apply {
             addView(summary, LinearLayout.LayoutParams(0, -2, 1f))
             fun action(label: String, value: Boolean) = UiTheme.text(context, label, 13f, UiTheme.blue).apply {
@@ -222,7 +244,7 @@ object TilePicker {
                 addView(action("全不选", false))
             }
         }
-        if (options.summary != null || head.childCount > 1) root.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        if (options.summary != null || head.childCount > 1) controls.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
 
         fun paint(i: Int, tile: LinearLayout, name: TextView?, sub: TextView, caption: String, on: Boolean) {
             val dim = dimFor(i); dimmed[i] = dim
@@ -251,11 +273,12 @@ object TilePicker {
             if (on && order != null) tile.contentDescription = "${items[i].label}，" +
                 context.getString(R.string.student_priority, order.indexOf(i) + 1)
         }
-        val cols = options.columns.coerceAtLeast(1)
+        val baseColumns = options.columns.coerceAtLeast(1)
+        var cols = baseColumns
         val grid = UiTheme.column(context)
         val footerHeight = dp(28)
         val footerGap = dp(4)
-        var footerRows = 0
+        var footerCount = 0
         fun createTile(index: Int): LinearLayout {
             var i = index
             var item = items[i]
@@ -375,7 +398,7 @@ object TilePicker {
                     (it.tag as CoverBinding).bind(index)
                     if (options.selectedFooter != null) {
                         // GridView lays out the next row from the last cell, which may be unselected.
-                        val blank = position / cols < footerRows && !selected[index]
+                        val blank = position / cols * cols < footerCount && !selected[index]
                         it.setPadding(0, 0, 0, if (blank) footerHeight + footerGap else 0)
                     }
                 }
@@ -388,9 +411,14 @@ object TilePicker {
         val covers = if (!cover) null else object : GridView(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val width = MeasureSpec.getSize(widthMeasureSpec)
+                // Keep the portrait and the hard-stage stepper at least 60dp wide in landscape.
+                val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                cols = if (landscape) maxOf(baseColumns, (width + dp(5)) / dp(65)) else baseColumns
+                numColumns = cols
                 val cell = (width - dp(5) * (cols - 1)) / cols
                 val height = maxOf(((cell - dp(4)) / options.imageAspectRatio!!).toInt() + dp(4), dp(options.tileMinHeight))
                 val rows = (filtered.size + cols - 1) / cols
+                val footerRows = (footerCount + cols - 1) / cols
                 val desired = rows * height + maxOf(0, rows - 1) * dp(5) + footerRows * (footerHeight + footerGap)
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(
                     minOf(desired, viewportHeight(heightMeasureSpec)), MeasureSpec.EXACTLY))
@@ -420,7 +448,7 @@ object TilePicker {
             if (covers != null) {
                 // Selected stages are pinned first, even when filtering. The order can stay the
                 // same when the first unselected portrait is tapped, but the gaps still change.
-                if (options.selectedFooter != null) footerRows = (pinned.size + cols - 1) / cols
+                if (options.selectedFooter != null) footerCount = pinned.size
                 if (orderChanged || options.selectedFooter != null) adapter.notifyDataSetChanged()
                 if (resetScroll) covers.setSelection(0)
             } else {
@@ -453,7 +481,7 @@ object TilePicker {
                 compoundDrawablePadding = dp(8)
                 doAfterTextChanged { filter(it.toString().trim()) }
             }
-            root.addView(search, 0, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(6) })
+            controls.addView(search, 0, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(6) })
         }
         if (options.filters.isNotEmpty()) {
             val bar = UiTheme.row(context, Gravity.CENTER_VERTICAL).apply {
@@ -485,7 +513,7 @@ object TilePicker {
                 paintFilters(); filter(searchQuery)
             } }
             paintFilters()
-            root.addView(bar, if (options.searchHint != null) 1 else 0,
+            controls.addView(bar, if (options.searchHint != null) 1 else 0,
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         }
         val loading = options.loadingText?.let { message ->

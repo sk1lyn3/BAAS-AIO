@@ -208,6 +208,43 @@ class TilePickerTest {
         }
     }
 
+    @Config(qualifiers = "w800dp-h360dp-land-xxhdpi")
+    @Test fun wideRosterReflowsControlsAndKeepsFootersAlignedWhenResized() {
+        val context = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val items = List(28) { TileItem("stage $it", filterKey = "a") }
+        val handle = TilePicker.build(context, items, BooleanArray(items.size) { it < 7 },
+            TilePicker.Options(imageAspectRatio = 404f / 456f, keepSelectedVisible = true,
+                bulkActions = false, searchHint = "搜索", selectedFooter = { UiTheme.text(context, "runs $it") },
+                filters = listOf(TilePicker.Filter(null, "全部"), TilePicker.Filter("a", "爆发"))))
+        val root = handle.view
+        context.setContentView(root)
+        val grid = root.children().filterIsInstance<GridView>().single()
+        val search = root.children().filterIsInstance<EditText>().single()
+        fun layout(width: Int) {
+            root.measure(View.MeasureSpec.makeMeasureSpec(UiTheme.dp(context, width), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(UiTheme.dp(context, 240), View.MeasureSpec.AT_MOST))
+            root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+        }
+        layout(560)
+        assertEquals(8, grid.numColumns)
+        assertTrue(grid.childCount >= 16 && grid.getChildAt(15).bottom <= grid.height)
+        assertEquals(grid.getChildAt(0).height, grid.getChildAt(7).height)
+        assertTrue(grid.getChildAt(8).height < grid.getChildAt(7).height)
+        assertTrue(grid.top < UiTheme.dp(context, 50))
+        root.button("爆发").performClick()
+        search.setText("stage")
+        layout(420)
+        assertEquals(6, grid.numColumns)
+        assertTrue(grid.top >= UiTheme.dp(context, 80))
+        assertEquals(grid.getChildAt(6).height, grid.getChildAt(7).height)
+        layout(560)
+        assertEquals(8, grid.numColumns)
+        assertTrue(grid.getChildAt(8).height < grid.getChildAt(7).height)
+        assertEquals("stage", search.text.toString())
+        assertTrue(root.button("爆发").isSelected)
+        assertEquals((0 until 7).toList(), handle.indices())
+    }
+
     @Test fun largePortraitRosterCreatesVisibleCardsAndRebindsSearchResults() {
         val context = Robolectric.buildActivity(Activity::class.java).setup().get()
         val roster = (0 until 284).map { TileItem("Student $it", image = ColorDrawable(Color.RED)) }

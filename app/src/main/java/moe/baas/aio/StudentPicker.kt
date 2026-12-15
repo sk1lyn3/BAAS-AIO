@@ -3,11 +3,13 @@ package moe.baas.aio
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import org.json.JSONArray
@@ -50,16 +52,30 @@ object StudentPicker {
         val cached = StudentCatalog.loaded()
         var selection = cached?.let(build)
         if (cached != null && selection == null) { onManual(null); return }
-        val content = FrameLayout(context).apply {
+        val dialog = UiTheme.dialog(context).setTitle(title)
+            .setNeutralButton(R.string.student_manual_input) { _, _ -> onManual(selection?.read?.invoke()) }
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_ok) { _, _ -> selection?.let { onDone(it.read()) } }
+            .create()
+        fun fitWindow(config: Configuration) {
+            // The system dialog can cap its content width before the grid is measured.
+            val width = if (config.orientation == Configuration.ORIENTATION_LANDSCAPE)
+                UiTheme.dp(context, minOf(config.screenWidthDp, 584)) else WRAP_CONTENT
+            dialog.window?.setLayout(width, WRAP_CONTENT)
+        }
+        val content = object : FrameLayout(context) {
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                super.onConfigurationChanged(newConfig)
+                fitWindow(newConfig)
+            }
+        }.apply {
             val picker = selection?.picker ?: TilePicker.build(context, emptyList(), BooleanArray(0),
                 options(context, loadingCount = loadingCount, hard = hard))
             addView(inset(context, picker))
         }
-        val dialog = UiTheme.dialog(context).setTitle(title).setView(content)
-            .setNeutralButton(R.string.student_manual_input) { _, _ -> onManual(selection?.read?.invoke()) }
-            .setNegativeButton(R.string.action_cancel, null)
-            .setPositiveButton(R.string.action_ok) { _, _ -> selection?.let { onDone(it.read()) } }
-            .show()
+        dialog.setView(content)
+        fitWindow(context.resources.configuration)
+        dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = selection != null
         if (cached != null) return
         thread(name = "baas-student-picker") {
