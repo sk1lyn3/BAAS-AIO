@@ -9,12 +9,13 @@
 
 能用 core 包解决的就发 core 包。只有改了应用代码才需要发 APK，怎么判断见 [maintenance.md](maintenance.md)。
 
-三个工作流都在 Actions 页面手动运行：
+构建和发布工作流可以在 Actions 页面手动运行。正式发布 APK 后会自动同步更新索引。
 
 | 工作流 | 文件 | 用途 |
 | --- | --- | --- |
 | Build AIO APK | `build-apk.yml` | 构建测试用的 APK，不发布 |
 | Prepare AIO Release | `release-apk.yml` | 为版本标签构建 APK，建草稿 Release |
+| Sync APK update channel | `app-channel.yml` | 将已发布的 Latest APK 版本和更新说明同步到签名索引 |
 | Publish core package | `core-package.yml` | 打包、签名、发布 core 包，并更新通道 |
 
 ## 需要配置的 secrets
@@ -97,6 +98,14 @@ OCR runtime 的下载地址和 SHA256 从所构建分支的 `tools/ocr-runtime.j
 
 应用里的“前往下载”打开的是 Releases 的 Latest 页面，所以 APK 的 Release 一定要标成 Latest。core 包的 Release 都不会标成 Latest，不会抢位置。
 
+### 同步 APK 更新提示
+
+发布正式版后，检查 **Sync APK update channel** 是否成功。它只接受已公开且带对应 Release APK 的 `vX.Y.Z`，读取 Latest 的版本和正文，保留所有 core 包并重新签名。草稿和预发布不会写入。它与 **Publish core package** 共用 `core-channel` 并发组，避免同时修改索引。
+
+首个使用此索引的 APK 上线前，先运行一次 **Publish core package**。如果索引还没有 `app` 且仓库已有正式 APK，发布时会自动补上 Latest 信息。后续单发 core 会保留这份信息。
+
+已有签名通道时，也可以直接运行 **Sync APK update channel** 补齐版本、刷新修改后的说明或重试同步，无需重发 APK 或 core 包。
+
 ## 发布 core 包
 
 1. 把要发布的 core 提交推到 fork，见 [maintenance.md](maintenance.md)。
@@ -117,7 +126,7 @@ OCR runtime 的下载地址和 SHA256 从所构建分支的 `tools/ocr-runtime.j
 
 1. 拉取 core 提交，算出标签 `core-<sha7>`。
 2. 如果这个标签的 Release 已经存在就停下。发过的 core 包不能替换。
-3. 从 `core-channel` 下载当前的 `stable.json`。
+3. 从 `core-channel` 下载 `stable.json` 和 `stable.json.sig`，验签后保留 APK 信息及其他兼容范围的 core 包。
 4. 用 `CORE_BUNDLE_SIGNING_KEY` 打包、签名，更新索引。
 5. 用应用里的公钥验证索引签名、包的哈希和大小，以及包内清单的签名。
 6. 先建 `core-<sha7>` Release 并上传 zip，再把 `stable.json` 和 `stable.json.sig` 传到 `core-channel`。

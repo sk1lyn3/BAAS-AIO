@@ -76,8 +76,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir out
-          if gh release view core-channel --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release download core-channel --repo "$GITHUB_REPOSITORY" --pattern stable.json --dir out
+          # A failed lookup must not be mistaken for a first release with an empty channel.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/release-tags"
+          if grep -Fxq core-channel "$RUNNER_TEMP/release-tags"; then
+            gh release download core-channel --repo "$GITHUB_REPOSITORY" --pattern 'stable.json*' --dir out
+            test -s out/stable.json
+            test -s out/stable.json.sig
+            if jq -e '.app != null' out/stable.json > /dev/null; then exit 0; fi
+          fi
+          # Seed older channels once. Future APK publications refresh this entry independently.
+          if grep -Eq '^v[0-9]+[.][0-9]+[.][0-9]+$' "$RUNNER_TEMP/release-tags"; then
+            gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/latest.json"
           fi
       - name: Build and sign package
         env:
@@ -97,6 +107,9 @@ jobs:
           trap 'rm -f -- "$key"' EXIT
           (umask 077; printf '%s\n' "$SIGNING_KEY" > "$key")
           version_args=()
+          if [[ -f "$RUNNER_TEMP/latest.json" ]]; then
+            version_args+=(--app-release "$RUNNER_TEMP/latest.json")
+          fi
           if [[ -n "$MIN_VERSION_CODE" ]]; then
             [[ "$MIN_VERSION_CODE" =~ ^[0-9]+$ ]]
             version_args+=(--min-version-code "$MIN_VERSION_CODE")
@@ -109,24 +122,11 @@ jobs:
           CORE_SHA: ${{ steps.core.outputs.sha }}
         run: |
           python3 - <<'PY'
-          import base64, hashlib, json, os, pathlib, subprocess, tempfile, zipfile
-          keys = json.loads(pathlib.Path('aio/app/src/main/res/raw/core_bundle_keys.json').read_text())['keys']
-          pems = []
-          for key in keys:
-              der = base64.b64decode(key['publicKeyDerBase64'])
-              body = base64.encodebytes(der).decode()
-              pem = tempfile.NamedTemporaryFile('w', suffix='.pem', delete=False)
-              pem.write('-----BEGIN PUBLIC KEY-----\n' + body + '-----END PUBLIC KEY-----\n'); pem.close()
-              pems.append(pem.name)
-          def verify(payload, signature):
-              with tempfile.NamedTemporaryFile() as data, tempfile.NamedTemporaryFile() as sig:
-                  data.write(payload); data.flush(); sig.write(signature); sig.flush()
-                  assert any(subprocess.run(['openssl', 'dgst', '-sha256', '-verify', p, '-signature', sig.name, data.name],
-                                            capture_output=True).returncode == 0 for p in pems), 'signature not trusted by the app'
+          import hashlib, json, os, pathlib, zipfile
+          from aio.tools.update_channel import read_index, verify
           out = pathlib.Path('out')
-          channel = (out / 'stable.json').read_bytes()
-          verify(channel, (out / 'stable.json.sig').read_bytes())
-          entry = next(p for p in json.loads(channel)['packages'] if p['commit'] == os.environ['CORE_SHA'])
+          channel = read_index(out / 'stable.json')
+          entry = next(p for p in channel['packages'] if p['commit'] == os.environ['CORE_SHA'])
           name = entry['url'].rsplit('/', 1)[1]
           body = (out / name).read_bytes()
           assert hashlib.sha256(body).hexdigest() == entry['zipSha256'] and len(body) == entry['size']
@@ -152,7 +152,7 @@ jobs:
           PY
           gh release create "$TAG" "out/$PACKAGE" --repo "$GITHUB_REPOSITORY" --target "$AIO_SHA" \
             --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --latest=false
-          if ! gh release view core-channel --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          if ! grep -Fxq core-channel "$RUNNER_TEMP/release-tags"; then
             gh release create core-channel --repo "$GITHUB_REPOSITORY" --target "$AIO_SHA" --title core-channel \
               --notes 'BAAS core update channel, used by the app to check for updates.' --latest=false
           fi

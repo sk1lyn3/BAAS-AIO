@@ -23,7 +23,7 @@ object CoreBundle {
     class Rejected(message: String) : Exception(message)
 
     data class Offer(val commit: String, val commitTime: String, val url: String, val zipSha256: String, val size: Long, val notes: String)
-    data class Updates(val compatible: Offer?, val needsAppUpdate: Offer?)
+    data class Updates(val compatible: Offer?, val needsAppUpdate: Offer?, val app: JSONObject?)
 
     fun publicKeys(json: String): List<PublicKey> {
         val keys = JSONObject(json).getJSONArray("keys")
@@ -42,7 +42,8 @@ object CoreBundle {
     /** Keep compatible updates separate from packages which require a newer app. Older APIs do not. */
     fun updates(body: ByteArray, signature: ByteArray, keys: List<PublicKey>, coreApi: Int, versionCode: Long): Updates {
         if (!verified(keys, body, signature)) throw Rejected("更新信息签名无效")
-        val packages = JSONObject(String(body, Charsets.UTF_8)).getJSONArray("packages")
+        val index = JSONObject(String(body, Charsets.UTF_8))
+        val packages = index.getJSONArray("packages")
         val entries = (0 until packages.length()).map { packages.getJSONObject(it) }
         fun latest(items: List<JSONObject>) = items.maxByOrNull { instant(it.getString("commitTime")) }?.let {
             Offer(it.getString("commit"), it.getString("commitTime"), it.getString("url"),
@@ -54,7 +55,8 @@ object CoreBundle {
                 val api = it.getInt("coreApi")
                 (it.isNull("maxVersionCode") || versionCode <= it.getLong("maxVersionCode")) &&
                     (api > coreApi || api == coreApi && !it.isNull("minVersionCode") && versionCode < it.getLong("minVersionCode"))
-            }))
+            }),
+            index.optJSONObject("app"))
     }
 
     /** Committer time with offset (git %cI); compared as a UTC instant. */

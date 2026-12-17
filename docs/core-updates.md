@@ -11,7 +11,9 @@
 | `app/src/main/java/moe/baas/aio/CoreUpdateDialog.kt` | “设置 → 更新”里的弹窗 |
 | `app/src/main/python/core_loader.py` | 每个进程选 core，执行自检和回退 |
 | `app/src/main/python/core_check.py` | 新 core 的启动自检 |
-| `tools/prepare_core_bundle.py` | 打 core 包、更新通道索引、签名 |
+| `tools/prepare_core_bundle.py` | 打 core 包、更新兼容版本列表 |
+| `tools/update_channel.py` | 读取、签名和验证通道索引，写入 APK 版本 |
+| `.github/workflows/app-channel.yml` | 正式发布 APK 后同步应用版本 |
 | `.github/workflows/core-package.yml` | 发布 core 包的工作流 |
 
 ## 更新通道
@@ -26,7 +28,7 @@ https://github.com/sk1lyn3/BAAS-AIO/releases/download/core-channel/stable.json
 
 名为 `core-channel` 的 Release 里只放两个文件：
 
-- `stable.json`：通道索引，列出目前可用的 core 包。
+- `stable.json`：通道索引，列出目前可用的 core 包和正式 APK 版本。
 - `stable.json.sig`：索引的签名。
 
 索引长这样：
@@ -34,6 +36,7 @@ https://github.com/sk1lyn3/BAAS-AIO/releases/download/core-channel/stable.json
 ```json
 {
   "format": 1,
+  "app": { "tag": "v1.4.0", "notes": "应用更新说明" },
   "packages": [
     {
       "coreApi": 1,
@@ -49,6 +52,10 @@ https://github.com/sk1lyn3/BAAS-AIO/releases/download/core-channel/stable.json
   ]
 }
 ```
+
+手动检查时，应用只下载一次索引和签名。验签通过后，`app.tag` 按主、次、修订三个数字与当前 APK 比较，只有更高版本才提示更新，`app.notes` 用作说明。下载入口仍指向仓库的 Releases Latest 页面。
+
+`app` 是可选字段。旧 APK 仍按原方式读取 `packages`。新版只读签名索引，不请求 GitHub API。索引缺少 `app` 时会提示应用版本检查失败，已通过验签的 core 更新仍可安装。
 
 每个 core 包单独发在一个叫 `core-<sha7>` 的 Release 里，发了就不再改动。
 

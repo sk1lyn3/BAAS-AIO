@@ -1,0 +1,52 @@
+name: Sync APK update channel
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.event.release.tag_name, 'v') && !github.event.release.draft && !github.event.release.prerelease)
+    concurrency:
+      group: core-channel
+      cancel-in-progress: false
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.sha }}
+          persist-credentials: false
+      - name: Fetch the published APK release and signed channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHED_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > latest.json
+          if [[ -n "$PUBLISHED_TAG" ]]; then
+            test "$(jq -r .tag_name latest.json)" = "$PUBLISHED_TAG" || { echo "Release is not Latest"; exit 1; }
+          fi
+          gh release download core-channel --repo "$GITHUB_REPOSITORY" --pattern 'stable.json*' --dir out
+      - name: Update and verify the signed APK entry
+        env:
+          SIGNING_KEY: ${{ secrets.CORE_BUNDLE_SIGNING_KEY }}
+        run: |
+          key="$RUNNER_TEMP/core-signing.pem"
+          trap 'rm -f -- "$key"' EXIT
+          (umask 077; printf '%s\n' "${SIGNING_KEY:?Missing signing key}" > "$key")
+          python3 - "$key" <<'PY'
+          import json, sys
+          from pathlib import Path
+          from tools.update_channel import update_app
+          update_app(Path("out/stable.json"), json.loads(Path("latest.json").read_bytes()), Path(sys.argv[1]))
+          PY
+      - name: Publish the channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload core-channel out/stable.json out/stable.json.sig --repo "$GITHUB_REPOSITORY" --clobber

@@ -71,14 +71,14 @@ object CoreUpdater {
             CoreBundle.id(state, "lastError"))
     }
 
-    private fun open(context: Context, url: String, useMirror: Boolean = true): HttpURLConnection =
-        (URL(if (useMirror) through(context, url) else url).openConnection() as HttpURLConnection).apply {
+    private fun open(context: Context, url: String): HttpURLConnection =
+        (URL(through(context, url)).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15000; readTimeout = 30000; instanceFollowRedirects = true
             setRequestProperty("User-Agent", "BAAS-AIO/${BuildConfig.VERSION_NAME}")
             if (responseCode !in 200..299) { disconnect(); throw CoreBundle.Rejected("下载失败：HTTP $responseCode") }
         }
 
-    private fun fetch(context: Context, url: String, useMirror: Boolean = true): ByteArray = open(context, url, useMirror).run {
+    private fun fetch(context: Context, url: String): ByteArray = open(context, url).run {
         try {
             inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream(); val buffer = ByteArray(8192)
@@ -93,40 +93,34 @@ object CoreUpdater {
     data class AppRelease(val tag: String, val notes: String)
     data class UpdateCheck(val core: Result<CheckResult>, val app: Result<AppRelease?>)
 
-    /** Manual checks are independent: an unavailable endpoint must not hide the other update. */
-    fun checkAll(context: Context) = UpdateCheck(
-        runCatching { check(context) },
-        runCatching {
-            val repository = BuildConfig.CORE_CHANNEL_URL.substringBefore("/releases/")
-                .removePrefix("https://github.com/")
-            fun latest(useMirror: Boolean): AppRelease? {
-                val body = fetch(context, "https://api.github.com/repos/$repository/releases/latest", useMirror)
-                return appUpdate(body.toString(Charsets.UTF_8), BuildConfig.VERSION_NAME)
-            }
-            // Some asset mirrors do not relay API requests or return an HTML error page.
-            if (mirror(context).isEmpty()) latest(false)
-            else runCatching { latest(true) }.getOrElse { latest(false) }
+    /** Fetch and verify the channel once. Older channels only describe core packages. */
+    fun checkAll(context: Context): UpdateCheck {
+        val url = BuildConfig.CORE_CHANNEL_URL
+        val channel = runCatching {
+            CoreBundle.updates(fetch(context, url), fetch(context, "$url.sig"), keys(context),
+                BuildConfig.CORE_API, versionCode(context))
         }
-    )
+        return UpdateCheck(
+            channel.mapCatching { checkCore(context, it) },
+            channel.mapCatching { appUpdate(it.app, BuildConfig.VERSION_NAME) }
+        )
+    }
 
-    internal fun appUpdate(body: String, installed: String): AppRelease? {
-        val release = JSONObject(body)
-        require(!release.optBoolean("draft") && !release.optBoolean("prerelease")) { "Invalid latest app release" }
+    internal fun appUpdate(app: JSONObject?, installed: String): AppRelease? {
+        requireNotNull(app) { "Missing app version in update channel" }
+        val tag = app.getString("tag")
         fun parts(version: String): List<Long> {
             val match = Regex("v?(\\d+)\\.(\\d+)\\.(\\d+)").matchEntire(version)
                 ?: error("Invalid app version: $version")
             return match.groupValues.drop(1).map { it.toLong() }
         }
-        val tag = release.getString("tag_name")
         val difference = parts(tag).zip(parts(installed)).firstOrNull { (latest, current) -> latest != current }
         return if (difference != null && difference.first > difference.second)
-            AppRelease(tag, release.optString("body")) else null
+            AppRelease(tag, app.optString("notes")) else null
     }
 
     /** Report newer compatible cores and newer cores blocked by the app version independently. */
-    fun check(context: Context, channelUrl: String = BuildConfig.CORE_CHANNEL_URL): CheckResult {
-        val body = fetch(context, channelUrl); val signature = fetch(context, "$channelUrl.sig")
-        val updates = CoreBundle.updates(body, signature, keys(context), BuildConfig.CORE_API, versionCode(context))
+    private fun checkCore(context: Context, updates: CoreBundle.Updates): CheckResult {
         val current = status(context); val bundled = bundled(context)
         fun newer(it: CoreBundle.Offer) =
             CoreBundle.newer(it.commit, it.commitTime, current.commit, current.commitTime) &&

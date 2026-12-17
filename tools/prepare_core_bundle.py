@@ -15,8 +15,8 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import prepare_baas_core  # noqa: E402
+from update_channel import FORMAT, app_entry, read_index, sign, write_index  # noqa: E402
 
-FORMAT = 1
 DATA_FILES = ("profile-defaults.json", "static-config.json", "activities-info.json")
 CATALOG = Path(__file__).resolve().parents[1] / "app/src/main/assets/config-catalog.json"
 HELP = CATALOG.with_name("help-catalog.json")
@@ -85,12 +85,6 @@ def check_help(help, catalog):
                     require(isinstance(item["collapsed"], bool), f"{path}.collapsed", "a boolean")
 
 
-def sign(key, payload):
-    with tempfile.NamedTemporaryFile() as body:
-        body.write(payload); body.flush()
-        return subprocess.check_output(["openssl", "dgst", "-sha256", "-sign", str(key), body.name])
-
-
 def build(baas, revision, notes, key, output, min_version_code, max_version_code):
     with tempfile.TemporaryDirectory() as work:
         assets = Path(work) / "assets"
@@ -130,18 +124,21 @@ def build(baas, revision, notes, key, output, min_version_code, max_version_code
             "minVersionCode": min_version_code, "maxVersionCode": max_version_code}
 
 
-def write_channel(output, channel, package, key, url_base):
+def write_channel(output, channel, package, key, url_base, app_release=None):
     """Keep the newest package per API/version range, retaining a choice for older APKs."""
     path = output / f"{channel}.json"
-    packages = json.loads(path.read_text())["packages"] if path.exists() else []
-    entry = dict(package, url=url_base.rstrip("/") + "/" + package.pop("file"))
+    index = read_index(path) if path.exists() else {"format": FORMAT, "packages": []}
+    if app_release is not None and index.get("app") is None:
+        index["app"] = app_entry(app_release)
+    entry = package.copy()
+    entry["url"] = url_base.rstrip("/") + "/" + entry.pop("file")
+
     def compatibility(item):
         return item["coreApi"], item.get("minVersionCode") or 0, item.get("maxVersionCode")
-    packages = [p for p in packages if compatibility(p) != compatibility(entry)] + [entry]
-    body = json.dumps({"format": FORMAT, "packages": sorted(packages, key=lambda p: (p["coreApi"], p.get("minVersionCode") or 0))},
-                      ensure_ascii=False, indent=2).encode()
-    path.write_bytes(body)
-    (output / f"{channel}.json.sig").write_bytes(sign(key, body))
+
+    packages = [p for p in index["packages"] if compatibility(p) != compatibility(entry)] + [entry]
+    index["packages"] = sorted(packages, key=lambda p: (p["coreApi"], p.get("minVersionCode") or 0))
+    write_index(path, index, key)
 
 
 def main():
@@ -150,6 +147,7 @@ def main():
     parser.add_argument("--revision", required=True, help="Core commit to package")
     parser.add_argument("--channel", default="stable", choices=("stable", "dev"))
     parser.add_argument("--notes", default="")
+    parser.add_argument("--app-release", type=Path, help="Published APK release JSON for an index without app metadata")
     parser.add_argument("--key", type=Path, required=True, help="ECDSA P-256 private key (PEM)")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--url-base", required=True, help="Download URL prefix of the package asset")
@@ -159,7 +157,8 @@ def main():
     package = build(args.baas, args.revision, args.notes, args.key, args.output,
                     args.min_version_code, args.max_version_code)
     print(json.dumps(package, indent=2))
-    write_channel(args.output, args.channel, package, args.key, args.url_base)
+    release = json.loads(args.app_release.read_bytes()) if args.app_release else None
+    write_channel(args.output, args.channel, package, args.key, args.url_base, release)
 
 
 if __name__ == "__main__":
