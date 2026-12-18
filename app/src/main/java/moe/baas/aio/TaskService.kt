@@ -199,7 +199,7 @@ class TaskService : Service() {
         return START_NOT_STICKY
     }
     private fun failStart(message: String) {
-        DebugTrace.log("Task startup failed: $message", 3)
+        if (!managedBatch) TaskRuntime.appendLog(3, "Task startup failed: $message")
         main.removeCallbacks(bindTimeout)
         TaskRuntime.publish("failed", message)
         if (managedBatch) ManagedMode.finish(this, managedGeneration, JSONObject().put("state", "failed").put("error", message))
@@ -248,7 +248,9 @@ class TaskService : Service() {
                 }
             }
         } catch (error: Throwable) {
-            JSONObject().put("state", "failed").put("error", android.util.Log.getStackTraceString(error)).toString(2)
+            val detail = android.util.Log.getStackTraceString(error).ifBlank { error.toString() }
+            if (!managedBatch) TaskRuntime.appendLog(3, detail)
+            JSONObject().put("state", "failed").put("error", detail).toString(2)
         }
         if (managedBatch) {
             main.removeCallbacks(activityPulse)
@@ -279,7 +281,7 @@ class TaskService : Service() {
         }
         val result = JSONObject(report)
         DebugTrace.log("Task finished task=$taskName managed=$managedBatch state=${result.optString("state")} error=${result.optString("error")}")
-        android.util.Log.i("BaasWorkflow", report)
+        if (BuildConfig.DEBUG) android.util.Log.i("BaasWorkflow", report)
         main.post {
             try {
                 TaskRuntime.publish(result.getString("state"), "Task finished", report)

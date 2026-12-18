@@ -53,15 +53,15 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.flowWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.draw.clip
@@ -93,70 +93,45 @@ fun LogLevels(level: Int, modifier: Modifier = Modifier, change: (Int) -> Unit) 
     Segments(listOf(stringResource(R.string.filter_all), "INFO", "WARN", "ERROR", "CRIT"), level, modifier, textSize = 10f, height = 32.dp,
         colors = levelColors, descriptions = levelNames.map { stringResource(it) }, change = change)
 
-/** LogOutput + UiLogs: throttled (200ms) rendering, follow-to-bottom, report fallback. */
+/** Observe the log only while the view is on screen. */
 class LogModel {
     data class Block(val first: JSONObject?, val text: AnnotatedString)
     var blocks by mutableStateOf<List<Block>>(emptyList())
         private set
     var count by mutableStateOf("")
         private set
-    private var rendered: Triple<String, String, Int>? = null
     private var lastRenderAt = 0L
     private var window: TaskLog.Window? = null
     private var windowFilter: Pair<String, Int>? = null
 
     @Composable
-    fun Track(value: String, query: String, level: Int) {
+    fun Track(query: String, level: Int) {
         val context = LocalContext.current.applicationContext
-        val latest by rememberUpdatedState(Triple(value, query, level))
-        LaunchedEffect(Unit) {
-            // Conflate live updates, but let an in-flight archive read finish instead of restarting it per line.
-            snapshotFlow { latest }.conflate().collect { request ->
-                val (live, search, filter) = request
-                val emptyText = context.getString(if (search.isBlank() && filter == 0) R.string.log_empty else R.string.log_no_matches)
-                if (request == rendered) return@collect
-                // Rate-limit incoming lines, not an explicit filter change.
-                if (windowFilter == (search to filter)) delay(maxOf(0L, 200L - (SystemClock.uptimeMillis() - lastRenderAt)))
-                val previous = window
-                val previousFilter = windowFilter
-                val loaded = withContext(Dispatchers.IO) {
-                    TaskLog.attach(context.filesDir)
-                    val entries = JSONArray(live)
-                    val first = entries.optJSONObject(0)?.optLong("sequence") ?: 0L
-                    val base = if (previous == null || previousFilter != (search to filter) ||
-                        previous.generation != TaskLog.generation || first > previous.sequence + 1)
-                        runCatching { TaskLog.tail(search, filter) }.getOrElse { TaskLog.Window(emptyList(), 0) }
-                    else previous
-                    val tail = ArrayDeque(base.entries)
-                    var sequence = base.sequence
-                    for (i in 0 until entries.length()) {
-                        val entry = entries.getJSONObject(i)
-                        val next = entry.optLong("sequence")
-                        if (next <= base.sequence) continue
-                        sequence = maxOf(sequence, next)
-                        if (TaskLog.matches(entry, search, filter)) tail.addLast(entry)
-                        while (tail.size > TaskLog.WINDOW) tail.removeFirst()
+        val latest by rememberUpdatedState(query to level)
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(lifecycle) {
+            TaskLog.attach(context.filesDir)
+            // Keep only the newest request without interrupting an in-flight archive read.
+            snapshotFlow { latest }.combine(TaskLog.updates) { filter, sequence -> filter to sequence }
+                .flowWithLifecycle(lifecycle).conflate().collect { (filter, sequence) ->
+                    val (search, severity) = filter
+                    val previous = window?.takeIf { windowFilter == filter }
+                    if (previous != null) {
+                        if (sequence <= previous.sequence) return@collect
+                        delay(maxOf(0L, 200L - (SystemClock.uptimeMillis() - lastRenderAt)))
                     }
-                    if (tail.isEmpty() && sequence == 0L && entries.length() == 0) {
-                        // Older APKs have a last-run report but no journal yet.
-                        val report = File(context.filesDir, "task-report.json").takeIf { it.isFile }
-                            ?.let { runCatching { JSONObject(it.readText()).optJSONArray("log") }.getOrNull() }
-                        if (report != null) for (i in 0 until report.length()) {
-                            val entry = report.getJSONObject(i)
-                            if (TaskLog.matches(entry, search, filter)) tail.addLast(entry)
-                            while (tail.size > TaskLog.WINDOW) tail.removeFirst()
-                        }
-                    }
-                    TaskLog.Window(tail.toList(), sequence, base.generation)
+                    if (filter != latest) return@collect
+                    val loaded = withContext(Dispatchers.IO) { TaskLog.tail(search, severity, previous) }
+                    if (filter != latest) return@collect
+                    val emptyText = context.getString(if (search.isBlank() && severity == 0) R.string.log_empty else R.string.log_no_matches)
+                    val result = withContext(Dispatchers.Default) { render(loaded.entries, emptyText) }
+                    if (filter != latest) return@collect
+                    window = loaded
+                    windowFilter = filter
+                    count = context.getString(R.string.log_window_count, loaded.entries.size)
+                    blocks = result
+                    lastRenderAt = SystemClock.uptimeMillis()
                 }
-                val result = withContext(Dispatchers.Default) { render(loaded.entries, emptyText) }
-                if (latest.second != search || latest.third != filter) return@collect
-                window = loaded; windowFilter = search to filter
-                count = context.getString(R.string.log_window_count, loaded.entries.size)
-                blocks = result
-                rendered = request
-                lastRenderAt = SystemClock.uptimeMillis()
-            }
         }
     }
 

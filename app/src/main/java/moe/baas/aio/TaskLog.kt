@@ -1,6 +1,8 @@
 package moe.baas.aio
 
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -10,13 +12,15 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Ordinary task history, independent of verbose Debug diagnostics and the UI window. */
+/** Live task log and rotating journal. Entries are immutable once published. */
 internal object TaskLog {
     const val WINDOW = 300
-    val session = UUID.randomUUID().toString()
+    private val session = UUID.randomUUID().toString()
+    private val live = ArrayDeque<JSONObject>()
+    private val sequence = MutableStateFlow(0L)
+    val updates = sequence.asStateFlow()
     data class Window(val entries: List<JSONObject>, val sequence: Long, val generation: Long = 0)
-    @Volatile var generation = 0L
-        private set
+    @Volatile private var generation = 0L
     @Volatile private var directory: File? = null
     private val worker by lazy {
         Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "baas-task-log").apply { isDaemon = true } }
@@ -29,6 +33,11 @@ internal object TaskLog {
     private var dropped = 0
     private var scheduled = false
     private const val FILE_BYTES = 5 * 1024 * 1024L
+    private fun ArrayDeque<JSONObject>.keep(entry: JSONObject) {
+        addLast(entry)
+        if (size > WINDOW) removeFirst()
+    }
+
     // Built lazily on the log worker, then updated by that same worker. No full-history cache.
     private var history: History? = null
     private class History {
@@ -37,12 +46,8 @@ internal object TaskLog {
         fun add(entry: JSONObject) {
             if (entry.optString("session") == session) sequence = maxOf(sequence, entry.optLong("sequence"))
             val level = entry.optInt("level", 1).coerceIn(0, 4)
-            fun keep(level: Int) {
-                levels[level].addLast(entry)
-                if (levels[level].size > WINDOW) levels[level].removeFirst()
-            }
-            keep(0)
-            if (level != 0) keep(level)
+            levels[0].keep(entry)
+            if (level != 0) levels[level].keep(entry)
         }
         fun window(level: Int) = Window(levels[level].toList(), sequence, generation)
     }
@@ -54,7 +59,13 @@ internal object TaskLog {
         }
     }
 
-    fun append(entry: JSONObject) {
+    @Synchronized fun recent(after: Long = 0L): List<JSONObject> =
+        live.takeLast((sequence.value - after).coerceIn(0L, live.size.toLong()).toInt())
+
+    @Synchronized fun append(level: Int, message: String) {
+        val next = sequence.value + 1
+        val entry = JSONObject().put("level", level).put("message", message)
+            .put("timeMs", System.currentTimeMillis()).put("session", session).put("sequence", next)
         val line = LogLine(entry)
         synchronized(pending) {
             pending.addLast(line); pendingBytes += line.bytes.size
@@ -62,6 +73,8 @@ internal object TaskLog {
             while (pendingBytes > 1024 * 1024) { pendingBytes -= pending.removeFirst().bytes.size; dropped++ }
             if (!scheduled) { scheduled = true; worker.schedule(::drain, 500, TimeUnit.MILLISECONDS) }
         }
+        live.keep(entry)
+        sequence.value = next
     }
 
     fun flush() { worker.execute(::drain) }
@@ -115,19 +128,27 @@ internal object TaskLog {
         listOf(File(root, "task.previous.jsonl"), File(root, "task.jsonl")).filter { it.isFile }
     }.orEmpty()
 
-    fun matches(entry: JSONObject, query: String, level: Int) =
+    private fun matches(entry: JSONObject, query: String, level: Int) =
         (level == 0 || entry.optInt("level", 1).coerceIn(0, 4) == level) &&
             entry.optString("message").contains(query, ignoreCase = true)
 
     private fun readEntries(accept: (JSONObject) -> Unit) {
-        for (file in files()) file.useLines { lines -> lines.forEach { line ->
+        val archives = files()
+        // APKs predating the journal only saved the last run. Never revive it on a search miss.
+        if (archives.isEmpty() && sequence.value == 0L) {
+            val report = File(directory?.parentFile ?: return, "task-report.json")
+            val log = report.takeIf { it.isFile }?.let {
+                runCatching { JSONObject(it.readText()).optJSONArray("log") }.getOrNull()
+            } ?: return
+            for (i in 0 until log.length()) log.optJSONObject(i)?.let(accept)
+        }
+        for (file in archives) file.useLines { lines -> lines.forEach { line ->
             val entry = runCatching { JSONObject(line) }.getOrNull() ?: return@forEach
             accept(entry)
         } }
     }
 
-    /** Called from Dispatchers.IO. Flush queued entries before taking a consistent snapshot. */
-    fun tail(query: String, level: Int): Window = worker.submit<Window> {
+    private fun archive(query: String, level: Int): Window = worker.submit<Window> {
         drain()
         if (query.isEmpty()) {
             val cached = history ?: History().also { loaded ->
@@ -140,13 +161,26 @@ internal object TaskLog {
         var sequence = 0L
         readEntries { entry ->
             if (entry.optString("session") == session) sequence = maxOf(sequence, entry.optLong("sequence"))
-            if (matches(entry, query, level)) {
-                tail.addLast(entry)
-                if (tail.size > WINDOW) tail.removeFirst()
-            }
+            if (matches(entry, query, level)) tail.keep(entry)
         }
         Window(tail.toList(), sequence, generation)
     }.get()
+
+    /** Reuse a window for the same filter until rotation or a gap in the live ring. */
+    fun tail(query: String, level: Int, previous: Window? = null): Window {
+        val cached = previous?.takeIf { it.generation == generation }
+        val incoming = recent(cached?.sequence ?: 0L)
+        val first = incoming.firstOrNull()?.optLong("sequence") ?: 0L
+        val base = cached?.takeIf { first <= it.sequence + 1 }
+            ?: runCatching { archive(query, level) }.getOrElse { Window(emptyList(), 0) }
+        val last = incoming.lastOrNull()?.optLong("sequence") ?: 0L
+        if (last <= base.sequence) return base
+        val tail = ArrayDeque(base.entries)
+        for (entry in incoming) {
+            if (entry.optLong("sequence") > base.sequence && matches(entry, query, level)) tail.keep(entry)
+        }
+        return Window(tail.toList(), last, base.generation)
+    }
 
     fun exportTo(output: OutputStream) {
         // Snapshot at most 10 MiB locally; a slow document provider never holds up the log writer.

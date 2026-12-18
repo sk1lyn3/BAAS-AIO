@@ -17,8 +17,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
-import org.json.JSONArray
-import org.json.JSONObject
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -41,13 +40,28 @@ class LogFollowTest {
 
     @get:Rule val rule = createComposeRule()
 
+    @Test fun filteredWindowCatchesUpAfterMissingMoreThanOneLiveWindow() {
+        TaskLog.attach(ApplicationProvider.getApplicationContext<android.content.Context>().filesDir)
+        val before = TaskLog.tail("needle", 3)
+        val trace = "x".repeat(50) + "\n  File activity.py\nNeedle"
+        TaskRuntime.appendLog(3, "$trace\r\n")
+        TaskRuntime.appendLog(1, "needle")
+        repeat(TaskLog.WINDOW) { TaskRuntime.appendLog(1, "poll $it") }
+        val caughtUp = TaskLog.tail("needle", 3, before)
+        assertEquals(trace, caughtUp.entries.single().getString("message"))
+        TaskRuntime.appendLog(3, "other")
+        TaskRuntime.appendLog(3, "needle again")
+        val live = TaskLog.tail("needle", 3, caughtUp)
+        assertEquals(listOf(trace, "needle again"), live.entries.map { it.getString("message") })
+        assertEquals(live, TaskLog.tail("needle", 3, live))
+        assertEquals(TaskLog.WINDOW, TaskLog.recent().size)
+    }
+
     @Test fun followAndSelectAllIncludeOffscreenMessagesAndNewlines() {
         val model = LogModel()
         val follow = mutableStateOf(false)
         val messages = (1..TaskLog.WINDOW).map { if (it < TaskLog.WINDOW) "row $it" else "line\n".repeat(64) + "last line" }
-        val logs = JSONArray().apply {
-            messages.forEachIndexed { i, s -> put(JSONObject().put("sequence", i + 1).put("message", s)) }
-        }.toString()
+        messages.forEach { TaskRuntime.appendLog(1, it) }
         lateinit var clipboard: ClipboardManager
         val toolbar = object : TextToolbar {
             override var status = TextToolbarStatus.Hidden
@@ -63,7 +77,7 @@ class LogFollowTest {
         }
         rule.setContent {
             clipboard = LocalClipboardManager.current
-            model.Track(logs, "", 0)
+            model.Track("", 0)
             CompositionLocalProvider(LocalTextToolbar provides toolbar) {
                 LogOutput(model, follow.value, 8.dp, Modifier.size(260.dp, 140.dp))
             }

@@ -312,9 +312,7 @@ object ManagedMode {
         } catch (error: Exception) { fail(error.message ?: "Cannot register managed alarm") }
     }
     private fun recentRunContext(): String {
-        val logs = JSONArray(TaskRuntime.logSnapshot())
-        return (0 until logs.length()).map { logs.getJSONObject(it) }
-            .filter { it.optInt("level") in 1..2 }.takeLast(10)
+        return TaskLog.recent().filter { it.optInt("level") in 1..2 }.takeLast(10)
             .joinToString("\n") { it.optString("message").take(500) }.takeLast(3000)
     }
     @Synchronized private fun fail(message: String, details: JSONObject? = null) {

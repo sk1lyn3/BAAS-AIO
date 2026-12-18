@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from java import jclass
+from failure_logs import failure_summary, workflow_message
 
 RETRY_DELAY_SECONDS = 300
 
@@ -25,8 +26,8 @@ def failure_context(batch):
     # Keep ordinary workflow context; detailed diagnostics remain in Debug logs.
     lines = []
     for e in logs:
-        message = str(e.get("message", "")).strip()
-        if not (1 <= e.get("level", 0) < 3) or not message or message.startswith(("Traceback", "File ")):
+        message = workflow_message(e)
+        if not message:
             continue
         stamp = datetime.fromtimestamp(e["time"]).strftime("%H:%M:%S") if e.get("time") else ""
         count = e.get("count", 1)
@@ -199,7 +200,7 @@ def run(files_dir, bridge, native, gate, *_args):
                 bridge.reconnect()
                 bridge.command('{"cmd":"ping"}')
                 reason = failure_reason(batch)
-                state = defer_profile(mode, path, reason, token, failure_context(batch))
+                state = defer_profile(mode, path, reason, token, report["failureContext"])
                 if state is None and batch.get("frame", {}).get("file"):
                     try:
                         (Path(files_dir) / "managed-failure-frames" / batch["frame"]["file"]).unlink(missing_ok=True)
@@ -209,7 +210,7 @@ def run(files_dir, bridge, native, gate, *_args):
                     report["profileFailures"].append({"profile": path, **state})
                     gate.log(2, "Managed profile " + Path(path).name +
                              (" suspended after retry" if state["failures"] >= 2 else " deferred for 5 minutes") +
-                             ": " + reason)
+                             ": " + failure_summary(reason))
                 report.pop("failureContext", None)
         # Optional one-shot requests use the same worker, after all currently due tasks.
         while report["state"] == "completed" and mode.isEnabled() and mode.sessionToken() == token:
@@ -233,7 +234,7 @@ def run(files_dir, bridge, native, gate, *_args):
                 if batch["state"] == "stopped":
                     report["state"] = "stopped"
                 elif batch["state"] != "completed":
-                    gate.log(2, "Resource refresh failed: " + failure_reason(batch))
+                    gate.log(2, "Resource refresh failed: " + failure_summary(failure_reason(batch)))
             finally:
                 mode.finishResourceRefresh(path, token)
                 mode.setExecuting(False)

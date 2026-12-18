@@ -15,8 +15,6 @@ object LiveTask {
     var snapshot by mutableStateOf(TaskRuntime.snapshot)
         private set
     val progress by derivedStateOf { JSONObject(snapshot).optJSONObject("progress") }
-    var logs by mutableStateOf("[]")
-        private set
     /** Bumped by the screens' 2 s refresh, for values the original read on each poll. */
     var tick by mutableIntStateOf(0)
     private var started = false
@@ -24,6 +22,5 @@ object LiveTask {
         if (started) return
         started = true
         TaskRuntime.observe { snapshot = it }
-        TaskRuntime.observeLogs { logs = it }
     }
 }

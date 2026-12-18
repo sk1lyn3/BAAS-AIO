@@ -9,6 +9,31 @@ import requests
 from java import jclass
 
 
+class TaskLogSignal:
+    def __init__(self, emit):
+        self.emit = emit
+
+    def write(self, message, level=1, raw_print=False):
+        self.emit(level, message)
+
+
+def bind_task_logger():
+    """Keep Core's formatting, but skip its desktop log string and console handler for AIO."""
+    from core import utils
+    if not hasattr(utils.Logger, "__out__"):
+        return
+
+    class AndroidLogger(utils.Logger):
+        def __init__(self, logger_signal, *args, **kwargs):
+            if isinstance(logger_signal, TaskLogSignal):
+                self.logger_signal = logger_signal
+                self.__out__ = logger_signal.write
+            else:
+                super().__init__(logger_signal, *args, **kwargs)
+
+    utils.Logger = AndroidLogger
+
+
 def local_ocr(base_url, logger=None):
     """Use the original BAAS OCR API with an already running local service."""
     import json as json_module

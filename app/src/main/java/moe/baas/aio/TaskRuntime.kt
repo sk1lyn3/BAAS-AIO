@@ -17,27 +17,11 @@ object TaskRuntime {
     }
     internal fun finishProbe() { probeRunning.set(false); bump() }
     private val listeners = CopyOnWriteArraySet<(String) -> Unit>()
-    private val logListeners = CopyOnWriteArraySet<(String) -> Unit>()
-    private val logs = ArrayDeque<JSONObject>()
-    private var logSequence = 0L
-    private var logNotificationPending = false
-    private val notifyLogs = Runnable {
-        val value = synchronized(this) { logNotificationPending = false; logSnapshot() }
-        logListeners.forEach { it(value) }
-    }
-    fun observeLogs(listener: (String) -> Unit) { logListeners.add(listener); main.post { listener(logSnapshot()) } }
-    fun removeLogListener(listener: (String) -> Unit) { logListeners.remove(listener) }
-    @Synchronized fun logSnapshot() = org.json.JSONArray(logs.toList()).toString()
-    @Synchronized fun appendLog(level: Int, message: String) {
-        DebugTrace.persist(level, message)
-        val entry = JSONObject().put("level", level).put("message", message)
-            .put("timeMs", System.currentTimeMillis()).put("session", TaskLog.session).put("sequence", ++logSequence)
-        TaskLog.append(entry)
-        logs.addLast(entry)
-        while (logs.size > TaskLog.WINDOW) logs.removeFirst()
-        if (!logNotificationPending && logListeners.isNotEmpty()) {
-            logNotificationPending = true; main.postDelayed(notifyLogs, 200)
-        }
+    fun appendLog(level: Int, message: String) {
+        val line = message.trimEnd('\r', '\n')
+        if (line.isBlank()) return
+        DebugTrace.persist(level, line)
+        TaskLog.append(level, line)
     }
     private val main = Handler(Looper.getMainLooper())
     private var snapshotFile: java.io.File? = null
@@ -86,6 +70,7 @@ class TaskGate {
     private var pauseStartedNs: Long? = null
     private var pausedNs = 0L
     fun log(level: Int, message: String) {
+        if (BuildConfig.DEBUG) android.util.Log.i("BaasCore", message)
         if (level != 0 || BuildConfig.DEBUG) TaskRuntime.appendLog(level, message)
     }
     fun queue(value: String) = synchronized(lock) {

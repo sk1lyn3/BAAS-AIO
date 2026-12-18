@@ -84,9 +84,10 @@ def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile
         from core import position
         from core.device.swipe_compat import apply
         import android_bindings
-        if not getattr(android_bindings, "swipe_compat_installed", False):
+        if not getattr(android_bindings, "core_bindings_installed", False):
             apply()
-            android_bindings.swipe_compat_installed = True
+            android_bindings.bind_task_logger()
+            android_bindings.core_bindings_installed = True
         config = ConfigSet(profile_path)
         if task == "core_once" and importlib.util.find_spec("debug_timeouts") is not None:
             from debug_timeouts import managed_task_timeout
@@ -125,14 +126,16 @@ def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile
         def output(level, message):
             line = str(message)
             # Upstream logs every escaped exception as ERROR, including cancellation.
-            if (level >= 3 and isinstance(sys.exc_info()[1], AndroidTaskStopped)
+            if (stopping and level >= 3 and isinstance(sys.exc_info()[1], AndroidTaskStopped)
                     and line == traceback.format_exc()):
+                return
+            line = line.rstrip("\r\n")
+            if not line.strip():
                 return
             entry = {"level": level, "message": line, "time": time.time()}
             report["log"].append(entry)
             append_workflow_log(report["workflowLog"], entry)
             del report["log"][:-200]
-            jclass("android.util.Log").i("BaasCore", line)
             gate.log(level, line)
 
         class Device(CompanionDevice):
@@ -220,6 +223,19 @@ def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile
                     self.home_rechecks -= 1
                     device.frame_generation = None
                     output(2, "返回主页时按下被系统拒绝，等待新画面重新识别")
+
+            def genScheduleLog(self, task):
+                parts = [str(task["current_task"])]
+                for key in ("pre_task", "post_task"):
+                    if task.get(key):
+                        parts.append(f"{key}={task[key]}")
+                self.logger.info("Scheduler: " + " · ".join(parts))
+
+            def push_and_log_error_msg(self, title, message):
+                # Core's desktop traceback formatter emits a separate error every 50 characters.
+                self.send("stop")
+                if not stopping:
+                    self.logger.error(f"{title}\n{message}")
 
             def init_config(self):
                 ok = super().init_config()
@@ -350,7 +366,7 @@ def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile
                 if task == "core_once" or (cycles and report.get("scheduledTasks", 0) >= cycles):
                     report["state"] = "completed"; self.flag_run = False
 
-        engine = AndroidBaas(config, logger_signal=SimpleNamespace(emit=output),
+        engine = AndroidBaas(config, logger_signal=android_bindings.TaskLogSignal(output),
                              update_signal=SimpleNamespace(emit=lambda value: gate.queue(json.dumps(value))))
         checkpoint("Core: initializing")
         if not engine.init_all_data():
@@ -380,7 +396,9 @@ def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile
             report["state"] = "stopped"
         else:
             record_failure()
-            report["error"] = traceback.format_exc()
+            # Initialization can fail before the engine and its output callback exist.
+            report["error"] = traceback.format_exc().rstrip("\r\n")
+            gate.log(3, report["error"])
             if report["tasks"] and report["tasks"][-1]["state"] == "running":
                 entry = report["tasks"][-1]
                 entry["state"] = "failed"

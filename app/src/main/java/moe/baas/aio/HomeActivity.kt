@@ -1135,7 +1135,7 @@ class HomeActivity : PreviewActivity() {
     @Composable
     private fun androidx.compose.foundation.layout.ColumnScope.LogPage() {
         // Keep the last display cached, but cancel processing while this tab is hidden.
-        if (LocalTabSelected.current) logModel.Track(LiveTask.logs, logQuery, logLevel)
+        if (LocalTabSelected.current) logModel.Track(logQuery, logLevel)
         Row(Modifier.fillMaxWidth().homeItem(), verticalAlignment = Alignment.CenterVertically) {
             LogSearch(logQuery, { logQuery = it }, Modifier.weight(1f).homeItem())
             ToggleButton(getString(R.string.log_follow), followLogs, Modifier.padding(end = 6.dp), textSize = 11f, minHeight = 32.dp) { followLogs = !followLogs }

@@ -26,7 +26,6 @@ class LogActivity : ComponentActivity() {
     private val model = LogModel()
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        LiveTask.start()
         follows = state?.getBoolean("follow") ?: intent.getBooleanExtra("follow", true)
         query = state?.getString("query") ?: intent.getStringExtra("query") ?: ""
         level = state?.getInt("level") ?: intent.getIntExtra("level", 0)
@@ -34,7 +33,7 @@ class LogActivity : ComponentActivity() {
             val p = UiTheme.dp(this@LogActivity, 12); setPadding(p, p, p, p)
             setContent {
                 Ui.Ripples {
-                    model.Track(LiveTask.logs, query, level)
+                    model.Track(query, level)
                     Column(Modifier.fillMaxSize()) {
                         PageHeader(getString(R.string.log_title), { finish() }, Modifier.item()) {
                             ToggleButton(getString(R.string.log_follow), follows, minHeight = 32.dp) { follows = !follows }
