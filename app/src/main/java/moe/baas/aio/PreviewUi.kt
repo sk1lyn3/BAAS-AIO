@@ -17,10 +17,10 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +40,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -49,6 +53,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
@@ -58,26 +65,65 @@ fun SurfaceHost(host: FrameLayout, modifier: Modifier = Modifier) {
     AndroidView(factory = { (host.parent as? android.view.ViewGroup)?.removeView(host); host }, modifier = modifier)
 }
 
-/** PreviewActivity: black frame, Surface, and the top status strip + takeover button. */
+private val PreviewScrim = Color(0x99060B14)
+private val PreviewBarHeight = 26.dp
+private val PreviewBarShape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
+private val CaptureTouch = 44.dp
+private val CaptureTopInset = CaptureTouch / 2 - 14.dp
+
+/** The full-screen controls follow the letterboxed game surface. */
 @Composable
-fun FullscreenPreview(host: FrameLayout, status: String, takeoverVisible: Boolean, takeoverEnabled: Boolean, takeoverText: String, onTakeover: () -> Unit,
-                      captureEnabled: Boolean? = null, onCapture: () -> Unit = {}) {
+internal fun FullscreenPreview(host: FrameLayout, status: String, takeoverVisible: Boolean, takeoverEnabled: Boolean, takeoverText: String, onTakeover: () -> Unit,
+                      captureEnabled: Boolean?, onCapture: () -> Unit, bounds: IntRect) {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         SurfaceHost(host, Modifier.fillMaxSize())
+        // Chosen on the 1280 × 720 game canvas, flush with its top edge.
+        val cameraX = bounds.width * 234 / 1280
+        val stripLimit = with(LocalDensity.current) { (bounds.width - 2 * cameraX).toDp() - CaptureTouch }
         PreviewTopBar(status, TaskRuntime.state, takeoverVisible, takeoverEnabled, takeoverText, onTakeover,
-            captureEnabled = captureEnabled, onCapture = onCapture, modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top)))
+            modifier = Modifier.align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+                .widthIn(max = if (captureEnabled == null || bounds.isEmpty) 344.dp else stripLimit.coerceAtLeast(128.dp)))
+        if (captureEnabled != null && !bounds.isEmpty) {
+            FullscreenCapture(captureEnabled, Modifier.absoluteOffset {
+                IntOffset(bounds.left + cameraX - CaptureTouch.roundToPx() / 2, bounds.top - CaptureTopInset.roundToPx())
+            }, onCapture)
+        }
+    }
+}
+
+@Composable
+private fun FullscreenCapture(enabled: Boolean, modifier: Modifier, onCapture: () -> Unit) {
+    // A direct hit on the game surface wins over Compose's automatic touch expansion.
+    // Lay out the whole target and limit the 48dp minimum only for this button.
+    val interaction = remember { MutableInteractionSource() }
+    val view = LocalViewConfiguration.current
+    val cameraView = remember(view) {
+        object : ViewConfiguration by view {
+            override val minimumTouchTargetSize = DpSize(CaptureTouch, CaptureTouch)
+        }
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides cameraView) {
+        Box(modifier.size(CaptureTouch)
+            .clickable(interaction, null, enabled = enabled, role = Role.Button, onClick = onCapture)
+            .graphicsLayer { alpha = if (enabled) 1f else .45f }, contentAlignment = Alignment.Center) {
+            // Align the tab with the status strip without moving the icon or its touch target.
+            Box(Modifier.align(Alignment.TopCenter).padding(top = CaptureTopInset)
+                .size(32.dp, PreviewBarHeight).clip(PreviewBarShape).background(PreviewScrim)
+                .indication(interaction, androidx.compose.material3.ripple()))
+            androidx.compose.material3.Icon(CameraIcon, stringResource(R.string.preview_capture),
+                Modifier.size(16.dp), tint = Ui.PreviewAccent)
+        }
     }
 }
 
 /**
- * Centered 26dp strip with a fixed status area and a collapsible takeover button.
+ * Centered 26dp strip with a flexible status area and a collapsible takeover button.
  * The status text lets touches through to the game surface.
  */
 @Composable
 fun PreviewTopBar(status: String, state: String, takeoverVisible: Boolean, takeoverEnabled: Boolean, takeoverText: String,
-                  onTakeover: () -> Unit, modifier: Modifier = Modifier, captureEnabled: Boolean? = null, onCapture: () -> Unit = {}) {
-    val captureLabel = stringResource(R.string.preview_capture)
-    val shape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
+                  onTakeover: () -> Unit, modifier: Modifier = Modifier) {
     val dot by animateColorAsState(when (state) {
         "running", "starting" -> Color(0xFF3EE6A8); "failed" -> Color(0xFFFF6B75); "paused", "pausing" -> Color(0xFFFFC857)
         else -> Color(0xFFFFC857)
@@ -90,44 +136,26 @@ fun PreviewTopBar(status: String, state: String, takeoverVisible: Boolean, takeo
     val zone by animateDpAsState(if (takeoverVisible) 84.dp else 0.dp, tween(200), label = "zone")
     var lastTake by remember { mutableStateOf(takeoverText) }
     if (takeoverVisible) lastTake = takeoverText
-    // The capture cell is mirrored by an empty slot on the right, so the capsule stays centered and the
-    // takeover zone keeps its position while the cell expands or collapses.
-    val cell by animateDpAsState(if (captureEnabled != null) 36.dp else 0.dp, tween(200), label = "capture")
-    var lastCapture by remember { mutableStateOf(true) }
-    if (captureEnabled != null) lastCapture = captureEnabled
-    val captureInteraction = remember { MutableInteractionSource() }
-    val capturePressed by captureInteraction.collectIsPressedAsState()
-    Row(modifier) {
-        if (cell > 0.dp) Box(Modifier.width(cell).height(48.dp)
-            .clickable(captureInteraction, null, enabled = captureEnabled == true, role = Role.Button, onClickLabel = captureLabel) { onCapture() }
-            .semantics { contentDescription = captureLabel }) {
-            Box(Modifier.fillMaxWidth().height(26.dp).clip(RoundedCornerShape(bottomStart = 12.dp)).background(Color(0x99060B14))
-                .background(Color.White.copy(alpha = if (capturePressed) .28f else .10f)), contentAlignment = Alignment.Center) {
-                androidx.compose.material3.Icon(CameraIcon, null, Modifier.requiredSize(15.dp), tint = Ui.PreviewAccent.copy(alpha = if (lastCapture) 1f else .4f))
+    Box(modifier) {
+        Row(Modifier.height(PreviewBarHeight).clip(PreviewBarShape).background(PreviewScrim),
+            verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f, fill = false).width(260.dp).padding(start = 10.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(6.dp).background(dot, CircleShape))
+                Crossfade(status, Modifier.padding(start = 6.dp).weight(1f), animationSpec = tween(150), label = "status") { text -> MarqueeText(text) }
             }
-        }
-        Box {
-            Row(Modifier.height(26.dp).clip(if (cell > 0.dp) RoundedCornerShape(bottomEnd = 12.dp) else shape).background(Color(0x99060B14)),
-                verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.width(260.dp).padding(start = 10.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).background(dot, CircleShape))
-                    Crossfade(status, Modifier.padding(start = 6.dp).weight(1f), animationSpec = tween(150), label = "status") { text -> MarqueeText(text) }
-                }
-                // The fixed-width label would otherwise spill into the status area as the button shrinks.
-                if (zone > 0.dp) Box(Modifier.width(zone).fillMaxHeight().clipToBounds()
-                    .background(if (pressed) Color.White.copy(alpha = .28f) else Color.White.copy(alpha = .16f)),
-                    contentAlignment = Alignment.Center) {
-                    Crossfade(lastTake, Modifier.requiredWidth(84.dp), animationSpec = tween(150), label = "take") { text ->
-                        androidx.compose.material3.Text(text, Modifier.fillMaxWidth(), style = textStyle(12f, Ui.PreviewAccent.copy(alpha = if (takeoverEnabled) 1f else .5f)),
-                            maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    }
+            // The fixed-width label would otherwise spill into the status area as the button shrinks.
+            if (zone > 0.dp) Box(Modifier.width(zone).fillMaxHeight().clipToBounds()
+                .background(if (pressed) Color.White.copy(alpha = .28f) else Color.White.copy(alpha = .16f)),
+                contentAlignment = Alignment.Center) {
+                Crossfade(lastTake, Modifier.requiredWidth(84.dp), animationSpec = tween(150), label = "take") { text ->
+                    androidx.compose.material3.Text(text, Modifier.fillMaxWidth(), style = textStyle(12f, Ui.PreviewAccent.copy(alpha = if (takeoverEnabled) 1f else .5f)),
+                        maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
-            if (takeoverVisible) Box(Modifier.align(Alignment.TopEnd).size(84.dp, 48.dp)
-                .clickable(interaction, null, enabled = active, role = Role.Button, onClickLabel = takeoverText) { onTakeover() }
-                .semantics { contentDescription = takeoverText })
         }
-        Spacer(Modifier.width(cell))
+        if (takeoverVisible) Box(Modifier.align(Alignment.TopEnd).size(84.dp, 48.dp)
+            .clickable(interaction, null, enabled = active, role = Role.Button, onClickLabel = takeoverText) { onTakeover() }
+            .semantics { contentDescription = takeoverText })
     }
 }
 

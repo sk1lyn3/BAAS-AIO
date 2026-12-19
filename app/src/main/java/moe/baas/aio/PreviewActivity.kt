@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.IntRect
 import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
@@ -76,6 +77,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
         !resuming && !closed && ready && acceptingTouch && TaskRuntime.allowsManualInput
     }, ::failure)
     private lateinit var surface: SurfaceView
+    private var surfaceBounds by mutableStateOf(IntRect.Zero)
     /** FrameLayout parent of the SurfaceView (layoutSurface letterboxes inside it); hosted by Compose. */
     protected lateinit var surfaceHost: FrameLayout
     /** Former `status` TextView and `takeover` Button, now observable Compose state. */
@@ -162,6 +164,9 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
         super.onCreate(state)
         if (fullscreenPreview) window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         surface = SurfaceView(this)
+        if (fullscreenPreview) surface.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            surfaceBounds = IntRect(l, t, r, b)
+        }
         surfaceHost = FrameLayout(this).apply {
             addView(surface, FrameLayout.LayoutParams(1, 1, android.view.Gravity.CENTER))
             addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layoutSurface() }
@@ -179,7 +184,7 @@ open class PreviewActivity : ComponentActivity(), SurfaceHolder.Callback {
     }
     /** Fullscreen layout: black frame, letterboxed Surface, status strip with the takeover button. */
     protected open fun createContentView(): android.view.View = androidx.compose.ui.platform.ComposeView(this).apply {
-        setContent { FullscreenPreview(surfaceHost, statusText, takeoverVisible, takeoverEnabled, takeoverText, ::onTakeover, captureEnabled, ::captureFrame) }
+        setContent { FullscreenPreview(surfaceHost, statusText, takeoverVisible, takeoverEnabled, takeoverText, ::onTakeover, captureEnabled, ::captureFrame, surfaceBounds) }
     }
     /** Former takeover click listener. */
     protected fun onTakeover() {
