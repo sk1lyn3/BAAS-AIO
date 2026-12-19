@@ -17,6 +17,25 @@ object ShopPicker {
         else -> n.toString()
     }
 
+    /** Same rule as Core. A repeated offer is safe only if all its positions are unchanged. */
+    internal fun migrate(value: JSONArray, snapshot: JSONArray?, goods: JSONArray): JSONArray {
+        val marks = IntArray(goods.length())
+        if (snapshot == null) return JSONArray(marks)
+        val previous = if (snapshot.length() == 0) goods else snapshot
+        if (previous.length() != value.length()) return JSONArray(marks)
+        fun rows(table: JSONArray) = (0 until table.length()).map { table.optJSONArray(it)?.toString() }
+        val old = rows(previous)
+        val current = rows(goods)
+        for (i in old.indices) {
+            if ((value.opt(i) as? Number)?.toDouble() != 1.0) continue
+            val from = old.indices.filter { old[it] == old[i] }
+            val to = current.indices.filter { current[it] == old[i] }
+            if (from == to) marks[i] = 1
+            else if (from.size == 1 && to.size == 1) marks[to.single()] = 1
+        }
+        return JSONArray(marks)
+    }
+
     fun items(goods: JSONArray, count: Int) = (0 until count).map { i ->
         val item = goods.optJSONArray(i)
         TileItem(item?.optString(0) ?: "商品 ${i + 1}",
@@ -29,7 +48,7 @@ object ShopPicker {
     })
 
     fun show(context: Context, title: String, goods: JSONArray, value: JSONArray, fallbackCurrency: String, onDone: (JSONArray) -> Unit) {
-        val count = maxOf(goods.length(), value.length())
+        val count = goods.length()
         val initial = BooleanArray(count) { value.optInt(it) == 1 }
         TilePicker.show(context, title, items(goods, count), initial, options(goods, count, fallbackCurrency)) { sel ->
             onDone(JSONArray((0 until count).map { if (it in sel) 1 else 0 }))

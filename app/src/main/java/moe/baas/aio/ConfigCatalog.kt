@@ -23,6 +23,27 @@ class ConfigCatalog(catalogText: String, defaultsText: String, staticText: Strin
             GameServer.androidServers.forEach { server -> put(JSONObject().put("value", server).put("label", server)) }
         })
     }
+    /** Project old slots onto the active price tables before displaying or saving a profile. */
+    fun alignShops(values: JSONObject, alreadyAligned: Boolean = false): Boolean {
+        val mode = GameServer.mode(values.optString("server", "日服"))
+        var changed = false
+        for (field in fields()) {
+            if (field.optString("kind") != "shop") continue
+            val key = field.getString("key")
+            val snapshot = key.removeSuffix("List") + "Catalog"
+            val goods = static.getJSONObject(field.getString("goods")).getJSONArray(mode)
+            if (!values.has(key) || goods.length() == 0) continue
+            val saved = values.optJSONArray(key) ?: JSONArray()
+            val old = if (values.has(snapshot)) values.optJSONArray(snapshot) else JSONArray()
+            if (saved.length() == goods.length() && old.toString() == goods.toString() &&
+                (0 until saved.length()).all { (saved.opt(it) as? Number)?.toDouble() in listOf(0.0, 1.0) }) continue
+            if (!alreadyAligned) values.put(key, ShopPicker.migrate(saved, old, goods))
+            values.put(snapshot, goods)
+            changed = true
+        }
+        return changed
+    }
+
     /** Section id of 其他参数, after the groups, 活动图 and 其他功能. */
     val otherSection get() = groups.length() + 2
     fun fields(): List<JSONObject> = (0 until groups.length()).flatMap { i ->
@@ -34,7 +55,7 @@ class ConfigCatalog(catalogText: String, defaultsText: String, staticText: Strin
         val hidden = root.getJSONArray("hidden").let { list -> (0 until list.length()).map { list.getString(it) } }.toSet()
         val other = root.getJSONObject("other")
         val grouped = fields().map { it.getString("key") }.toSet()
-        val keys = defaults.keys().asSequence().filter { it !in grouped && it !in hidden }.toList()
+        val keys = defaults.keys().asSequence().filter { it !in grouped && it !in hidden && !it.endsWith("ShopCatalog") }.toList()
         val labelled = other.keys().asSequence().filter { it in keys }.toList()
         (labelled + (keys - labelled.toSet()).sorted()).map { key ->
             val spec = other.optJSONObject(key)

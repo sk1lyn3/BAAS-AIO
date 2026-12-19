@@ -208,6 +208,8 @@ object CoreUpdater {
                 prepare(app)
                 !status(app).pending && status(app).error == null
             } catch (_: Throwable) { false }
+            if (passed) runCatching { ProfileStore(app).migrateShops() }
+                .onFailure { android.util.Log.w("CoreUpdater", "Could not migrate shop preferences", it) }
             val error = status(app).error
             android.os.Handler(android.os.Looper.getMainLooper()).post { done(passed, error) }
         }

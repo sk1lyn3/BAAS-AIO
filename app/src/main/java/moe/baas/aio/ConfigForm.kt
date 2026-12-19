@@ -97,6 +97,7 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
         check(canEdit) { context.getString(R.string.config_running_read_only) }
         catalog.validate(field.getString("key"), value, baseline.values.get(field.getString("key")))
         draft.put(field.getString("key"), value)
+        if (field.getString("key") == "server") catalog.alignShops(draft)
         if (refresh) redraw() else { stamp++; changed() }
     }
     private fun shown(key: String): Boolean {
@@ -317,12 +318,11 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
         }; dialog.show()
     }
     private fun editShop(field: JSONObject, value: JSONArray) {
-        val mode = serverMode()
+        val mode = GameServer.mode(draft.getString("server"))
         val goods = catalog.static.getJSONObject(field.getString("goods")).getJSONArray(mode)
         val fallback = if (field.getString("key").startsWith("Tactical")) context.getString(R.string.currency_tactical) else context.getString(R.string.currency_credits)
         ShopPicker.show(context, field.getString("label"), goods, value, fallback) { safely { set(field, it) } }
     }
-    private fun serverMode() = GameServer.mode(store.get(profileId).server)
 
     /** side/preset_team_attribute: list of groups, each a list of attribute values; tap a slot to choose. */
     private fun editTeams(field: JSONObject, value: JSONArray) {

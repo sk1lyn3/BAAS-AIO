@@ -130,12 +130,27 @@ class ProfileStore(private val context: Context) {
     fun setEnabled(id: String, name: String, enabled: Boolean) = editEvents(id) { _, events ->
         events.task(name).put("enabled", enabled)
     }
+    /** Only after a downloaded Core has passed its startup checks. */
+    fun migrateShops() {
+        val catalog = ConfigCatalog(context)
+        for (profile in list()) synchronized(configLock) {
+            if (!canEditConfig(profile.id)) return@synchronized
+            try {
+                val file = File(profile.path, "config.json")
+                val config = JSONObject(file.readText())
+                if (catalog.alignShops(config)) write(file, config.toString(2))
+            } catch (e: Exception) {
+                android.util.Log.w("ProfileStore", "Shop migration skipped for " + profile.id, e)
+            }
+        }
+    }
     data class ConfigSnapshot(val raw: String, val values: JSONObject)
     fun config(id: String, catalog: ConfigCatalog = ConfigCatalog(context)): ConfigSnapshot {
         val raw = File(get(id).path, "config.json").readText()
         val values = JSONObject(catalog.defaults.toString())
         val overrides = JSONObject(raw)
         overrides.keys().forEach { key -> values.put(key, overrides.get(key)) }
+        catalog.alignShops(values)
         return ConfigSnapshot(raw, values)
     }
     fun saveConfig(id: String, baseline: ConfigSnapshot, changes: JSONObject): Unit = synchronized(configLock) {
@@ -144,6 +159,7 @@ class ProfileStore(private val context: Context) {
         val currentRaw = file.readText()
         val catalog = ConfigCatalog(context)
         val current = JSONObject(currentRaw)
+        catalog.alignShops(current)
         changes.keys().forEach { key ->
             // Core also writes resource counts and task state into this file.
             val saved = current.opt(key) ?: catalog.defaults.get(key)
@@ -151,6 +167,8 @@ class ProfileStore(private val context: Context) {
             catalog.validate(key, changes.get(key), saved); current.put(key, changes.get(key))
         }
         if (changes.length() > 0) {
+            // ConfigForm already moved the draft when the user changed server.
+            if (changes.has("server")) catalog.alignShops(current, alreadyAligned = true)
             write(file, current.toString(2))
             if (changes.has("server")) {
                 try {
