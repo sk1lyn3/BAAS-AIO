@@ -7,6 +7,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.time.Instant
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -211,13 +212,10 @@ class ProfileStore(private val context: Context) {
         val enable = indices.any { !events.getJSONObject(it).getBoolean("enabled") }
         for (i in indices) events.getJSONObject(i).put("enabled", enable)
     }
-    fun resetSchedule(id: String, nextDay: Boolean = false) = editEvents(id) { _, events ->
-        val now = System.currentTimeMillis() / 1000.0
-        val tick = if (nextDay) java.util.Calendar.getInstance().apply {
-            set(java.util.Calendar.HOUR_OF_DAY, 4); set(java.util.Calendar.MINUTE, 0)
-            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis()) add(java.util.Calendar.DAY_OF_MONTH, 1)
-        }.timeInMillis / 1000.0 else now
+    fun resetSchedule(id: String, nextDay: Boolean = false) = editEvents(id) { profile, events ->
+        val now = Instant.now()
+        val runAt = if (nextDay) GameServer.nextDailyReset(profile.server, now) else now
+        val tick = runAt.toEpochMilli() / 1000.0
         for (i in 0 until events.length()) events.getJSONObject(i).put("next_tick", tick)
     }
     fun resetTaskSchedule(id: String, name: String) = editEvents(id) { _, events ->
