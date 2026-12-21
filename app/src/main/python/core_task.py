@@ -145,7 +145,11 @@ def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile
                 if (threading.current_thread() == worker and command != "launch" and
                         self.frame_generation != generation):
                     raise PackageIncorrect("Recheck game after manual control")
-                return super()._input(command, **args)
+                result = super()._input(command, **args)
+                # CN can stop rendering for over a minute between launch and the lobby.
+                if command == "launch" and config.server_mode == "CN":
+                    self.fresh_frame_timeout = 120
+                return result
             def screenshot(self):
                 checkpoint("Capture")
                 image = super().screenshot()
@@ -209,6 +213,7 @@ def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile
                     return super().to_main_page(skip_first_screenshot)
                 finally:
                     self.home_rechecks = 0
+                    device.fresh_frame_timeout = CompanionDevice.fresh_frame_timeout
 
             def click(self, x, y, count=1, *args, **kwargs):
                 try:

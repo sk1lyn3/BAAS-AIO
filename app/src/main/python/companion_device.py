@@ -14,6 +14,7 @@ CompanionCommandException = jclass("moe.baas.aio.CompanionCommandException")
 
 class CompanionDevice:
     method = "android_companion"
+    fresh_frame_timeout = 60
 
     def __init__(self, bridge):
         self.bridge = bridge
@@ -129,7 +130,7 @@ class CompanionDevice:
                 completed_ns = self.completed_ns
                 fence = completed_ns if self.dirty else 0
                 frame_id = self.frame_id
-            deadline = time.monotonic() + 60
+            deadline = time.monotonic() + self.fresh_frame_timeout
             last_frame = "No frame received"
             while True:
                 try:
