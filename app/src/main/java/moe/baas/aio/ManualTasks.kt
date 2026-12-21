@@ -31,3 +31,16 @@ object ManualTasks {
         }
     }
 }
+
+/** Shared by the notification and the log. A disappeared configuration must not select another one. */
+internal class TaskProfile(val name: String, val server: String, val labels: Map<String, String>) {
+    companion object {
+        fun load(context: android.content.Context?, id: String): TaskProfile {
+            val store = context?.let { ProfileStore(it) }
+            val profile = store?.let { runCatching { it.get(id) }.getOrNull() }
+                ?: return TaskProfile(id, "", emptyMap())
+            val labels = runCatching { ManualTasks.labels(store.events(profile)) }.getOrDefault(emptyMap())
+            return TaskProfile(profile.name, profile.server, labels)
+        }
+    }
+}

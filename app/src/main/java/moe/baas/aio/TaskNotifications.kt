@@ -55,14 +55,7 @@ class TaskNotifications(private val context: Context) {
             return true
         }
     }
-    private val profiles = mutableMapOf<String, Pair<String, Map<String, String>>>()
-    private fun profile(path: String): Pair<String, Map<String, String>> = profiles.getOrPut(path) {
-        runCatching {
-            val store = ProfileStore(context)
-            val selected = store.get(path.substringAfterLast('/'))
-            selected.name to ManualTasks.labels(store.events(selected))
-        }.getOrDefault(path.substringAfterLast('/') to emptyMap())
-    }
+    private val profiles = mutableMapOf<String, TaskProfile>()
     fun describe(snapshot: String, managed: Boolean, initialProfile: String?): Pair<String, String> {
         val value = JSONObject(snapshot)
         val progress = value.optJSONObject("progress") ?: JSONObject()
@@ -74,9 +67,9 @@ class TaskNotifications(private val context: Context) {
             else -> if (progress.optString("phase") == "idle") context.getString(R.string.status_wait_tasks) else context.getString(R.string.status_executing)
         }
         val path = progress.optString("profile").takeIf { it.isNotBlank() && it != "null" } ?: initialProfile
-        val info = path?.let { profile(it) }
+        val info = path?.let { profiles.getOrPut(it) { TaskProfile.load(context, it.substringAfterLast('/')) } }
         val task = progress.optString("currentTask").takeIf { it.isNotBlank() && it != "null" }
-        val label = task?.let { ManualTasks.displayName(it, info?.second ?: emptyMap()) }
+        val label = task?.let { ManualTasks.displayName(it, info?.labels ?: emptyMap()) }
             ?: if (value.optString("state") == "starting") context.getString(R.string.status_initializing) else context.getString(R.string.status_wait_tasks)
         val total = progress.optInt("totalTasks", 0)
         val completed = progress.optInt("completedTasks", 0)
@@ -89,7 +82,7 @@ class TaskNotifications(private val context: Context) {
         val text = status
         return context.getString(R.string.notification_profile_title,
             context.getString(if (managed) R.string.managed_active else R.string.status_running),
-            info?.first ?: context.getString(if (managed) R.string.notification_multiple_profiles else R.string.notification_test_task)) to text
+            info?.name ?: context.getString(if (managed) R.string.notification_multiple_profiles else R.string.notification_test_task)) to text
     }
     fun build(content: Pair<String, String>, ongoing: Boolean = true, error: Boolean = false): Notification {
         val manager = context.getSystemService(NotificationManager::class.java)

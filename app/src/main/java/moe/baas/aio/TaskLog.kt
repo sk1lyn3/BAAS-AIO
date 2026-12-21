@@ -14,43 +14,33 @@ import java.util.concurrent.TimeUnit
 
 /** Live task log and rotating journal. Entries are immutable once published. */
 internal object TaskLog {
-    const val WINDOW = 300
+    const val WINDOW = 1000
     private val session = UUID.randomUUID().toString()
-    private val live = ArrayDeque<JSONObject>()
+    private val live = ArrayDeque<LogLine>()
     private val sequence = MutableStateFlow(0L)
     val updates = sequence.asStateFlow()
-    data class Window(val entries: List<JSONObject>, val sequence: Long, val generation: Long = 0)
-    @Volatile private var generation = 0L
+    data class Window(val groups: List<LogHistory.Group>, val sequence: Long, val count: Int)
     @Volatile private var directory: File? = null
     private val worker by lazy {
         Executors.newSingleThreadScheduledExecutor { task -> Thread(task, "baas-task-log").apply { isDaemon = true } }
     }
-    private class LogLine(val entry: JSONObject) {
+    private class LogLine(val entry: JSONObject, val section: LogSection? = null) {
         val bytes = (entry.toString() + "\n").toByteArray(Charsets.UTF_8)
+        // Only the first real record of a section needs the snapshot. Repeat it on rotation.
+        fun withSection(): ByteArray {
+            val copy = JSONObject(entry, entry.keys().asSequence().toList().toTypedArray())
+            return (copy.put("section", section?.json() ?: JSONObject.NULL).toString() + "\n").toByteArray()
+        }
     }
     private val pending = ArrayDeque<LogLine>()
     private var pendingBytes = 0
     private var dropped = 0
     private var scheduled = false
     private const val FILE_BYTES = 5 * 1024 * 1024L
-    private fun ArrayDeque<JSONObject>.keep(entry: JSONObject) {
-        addLast(entry)
-        if (size > WINDOW) removeFirst()
-    }
+    private var writtenSection: LogSection? = null
+    private var history: LogHistory? = null
 
-    // Built lazily on the log worker, then updated by that same worker. No full-history cache.
-    private var history: History? = null
-    private class History {
-        private val levels = Array(5) { ArrayDeque<JSONObject>() }
-        private var sequence = 0L
-        fun add(entry: JSONObject) {
-            if (entry.optString("session") == session) sequence = maxOf(sequence, entry.optLong("sequence"))
-            val level = entry.optInt("level", 1).coerceIn(0, 4)
-            levels[0].keep(entry)
-            if (level != 0) levels[level].keep(entry)
-        }
-        fun window(level: Int) = Window(levels[level].toList(), sequence, generation)
-    }
+    fun releaseHistory() { worker.execute { history = null } }
 
     fun attach(root: File) = synchronized(pending) {
         if (directory == null) {
@@ -60,20 +50,21 @@ internal object TaskLog {
     }
 
     @Synchronized fun recent(after: Long = 0L): List<JSONObject> =
-        live.takeLast((sequence.value - after).coerceIn(0L, live.size.toLong()).toInt())
+        live.takeLast((sequence.value - after).coerceIn(0L, live.size.toLong()).toInt()).map { it.entry }
 
-    @Synchronized fun append(level: Int, message: String) {
+    @Synchronized fun append(level: Int, message: String, section: LogSection?) {
         val next = sequence.value + 1
         val entry = JSONObject().put("level", level).put("message", message)
             .put("timeMs", System.currentTimeMillis()).put("session", session).put("sequence", next)
-        val line = LogLine(entry)
+        val line = LogLine(entry, section)
         synchronized(pending) {
             pending.addLast(line); pendingBytes += line.bytes.size
             // Bound memory even if storage is stalled; never block a workflow on log I/O.
             while (pendingBytes > 1024 * 1024) { pendingBytes -= pending.removeFirst().bytes.size; dropped++ }
             if (!scheduled) { scheduled = true; worker.schedule(::drain, 500, TimeUnit.MILLISECONDS) }
         }
-        live.keep(entry)
+        live.addLast(line)
+        if (live.size > WINDOW) live.removeFirst()
         sequence.value = next
     }
 
@@ -97,13 +88,14 @@ internal object TaskLog {
             val previous = File(root, "task.previous.jsonl")
             var size = file.length()
             for (line in batch) {
-                val bytes = line.bytes
+                var bytes = if (size == 0L || line.section !== writtenSection) line.withSection() else line.bytes
                 if (size + bytes.size + 1 > FILE_BYTES) {
                     output?.close(); output = null
                     check(!previous.exists() || previous.delete()) { "Cannot remove old task log" }
                     check(!file.exists() || file.renameTo(previous)) { "Cannot rotate task log" }
-                    history = null; generation++
+                    history = null
                     size = 0
+                    bytes = line.withSection()
                 }
                 if (output == null) {
                     val unfinished = size > 0 && RandomAccessFile(file, "r").use { it.seek(size - 1); it.read() != 10 }
@@ -111,14 +103,15 @@ internal object TaskLog {
                     if (unfinished) { output.write(10); size++ }
                 }
                 output.write(bytes); size += bytes.size
-                history?.add(line.entry)
+                writtenSection = line.section
+                history?.let { if (line.entry.optLong("sequence", Long.MAX_VALUE) > it.sequence) it.add(line.entry, line.section) }
             }
         } catch (error: Exception) {
-            history = null; generation++
+            history = null
             Log.w("BaasTaskLog", "Cannot persist task history", error)
         } finally {
             try { output?.close() } catch (error: Exception) {
-                history = null; generation++
+                history = null
                 Log.w("BaasTaskLog", "Cannot flush task history", error)
             }
         }
@@ -127,10 +120,6 @@ internal object TaskLog {
     private fun files(): List<File> = directory?.let { root ->
         listOf(File(root, "task.previous.jsonl"), File(root, "task.jsonl")).filter { it.isFile }
     }.orEmpty()
-
-    private fun matches(entry: JSONObject, query: String, level: Int) =
-        (level == 0 || entry.optInt("level", 1).coerceIn(0, 4) == level) &&
-            entry.optString("message").contains(query, ignoreCase = true)
 
     private fun readEntries(accept: (JSONObject) -> Unit) {
         val archives = files()
@@ -148,39 +137,60 @@ internal object TaskLog {
         } }
     }
 
-    private fun archive(query: String, level: Int): Window = worker.submit<Window> {
-        drain()
-        if (query.isEmpty()) {
-            val cached = history ?: History().also { loaded ->
-                readEntries(loaded::add)
-                history = loaded
-            }
-            return@submit cached.window(level)
+    private fun load(context: android.content.Context?) = LogHistory(context, session).also { index ->
+        try {
+            readEntries(index::read)
+            history = index
+        } catch (e: java.io.IOException) {
+            Log.w("BaasTaskLog", "Cannot read task history", e)
         }
-        val tail = ArrayDeque<JSONObject>()
-        var sequence = 0L
-        readEntries { entry ->
-            if (entry.optString("session") == session) sequence = maxOf(sequence, entry.optLong("sequence"))
-            if (matches(entry, query, level)) tail.keep(entry)
-        }
-        Window(tail.toList(), sequence, generation)
-    }.get()
-
-    /** Reuse a window for the same filter until rotation or a gap in the live ring. */
-    fun tail(query: String, level: Int, previous: Window? = null): Window {
-        val cached = previous?.takeIf { it.generation == generation }
-        val incoming = recent(cached?.sequence ?: 0L)
-        val first = incoming.firstOrNull()?.optLong("sequence") ?: 0L
-        val base = cached?.takeIf { first <= it.sequence + 1 }
-            ?: runCatching { archive(query, level) }.getOrElse { Window(emptyList(), 0) }
-        val last = incoming.lastOrNull()?.optLong("sequence") ?: 0L
-        if (last <= base.sequence) return base
-        val tail = ArrayDeque(base.entries)
-        for (entry in incoming) {
-            if (entry.optLong("sequence") > base.sequence && matches(entry, query, level)) tail.keep(entry)
-        }
-        return Window(tail.toList(), last, base.generation)
     }
+
+    // Show a complete recent window first. Start at a known boundary so the oldest visible
+    // row still has its real owner. A short file after rotation falls back to both journals.
+    private fun recentWindow(context: android.content.Context?): Window? {
+        val file = files().lastOrNull() ?: return null
+        val text = RandomAccessFile(file, "r").use { input ->
+            val size = minOf(512 * 1024L, input.length()).toInt()
+            input.seek(input.length() - size)
+            String(ByteArray(size).also(input::readFully), Charsets.UTF_8)
+        }
+        var from = text.length
+        repeat(WINDOW + 1) {
+            from = text.lastIndexOf('\n', from - 1)
+            if (from < 0) return null
+        }
+        val marker = maxOf(text.lastIndexOf("\"section\":", from), text.lastIndexOf("\"message\":\"Managed profile: ", from))
+        val start = text.lastIndexOf('\n', marker) + 1
+        if (start == 0) return null
+        val index = LogHistory(context, session)
+        text.substring(start).lineSequence().forEach { line ->
+            if (line.isNotBlank()) runCatching { JSONObject(line) }.getOrNull()?.let(index::read)
+        }
+        return index.window("", 0, emptySet()).takeIf { it.count == WINDOW }
+    }
+
+    /** The writer and the journal reader share a single ordered stream, including filter changes. */
+    fun tail(query: String, level: Int, expanded: Set<LogSection> = emptySet(),
+             context: android.content.Context? = null): Window = worker.submit<Window> {
+        drain()
+        if (history == null && level == 0 && query.isBlank()) {
+            val recent = try { recentWindow(context) } catch (_: java.io.IOException) { null }
+            recent?.let { window ->
+                worker.execute { if (history == null) load(context) }
+                return@submit window
+            }
+        }
+        val index = history ?: load(context)
+        // Include entries appended while reading and keep live output available on I/O failure.
+        synchronized(this) {
+            if (sequence.value > index.sequence) {
+                for (line in live) if (line.entry.optLong("sequence") > index.sequence)
+                    index.add(line.entry, line.section)
+            }
+        }
+        index.window(query, level, expanded)
+    }.get()
 
     fun exportTo(output: OutputStream) {
         // Snapshot at most 10 MiB locally; a slow document provider never holds up the log writer.

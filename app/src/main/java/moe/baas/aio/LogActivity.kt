@@ -41,12 +41,12 @@ class LogActivity : ComponentActivity() {
                             LogExportButton(Modifier.width(32.dp).height(32.dp))
                         }
                         Spacer(Modifier.height(4.dp))
-                        LogSearch(query, { query = it }, Modifier.fillMaxWidth().item())
+                        LogSearch(query, { query = it }, Modifier.fillMaxWidth().item(), compact = false)
                         Row(Modifier.fillMaxWidth().item(), verticalAlignment = Alignment.CenterVertically) {
                             LogLevels(level, Modifier.weight(1f).item()) { level = it }
                             LogCount(model, Modifier.width(76.dp))
                         }
-                        LogOutput(model, follows, 8.dp, Modifier.fillMaxWidth().weight(1f))
+                        LogOutput(model, follows, 8.dp, Modifier.fillMaxWidth().weight(1f)) { follows = false }
                     }
                 }
             }

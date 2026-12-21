@@ -21,6 +21,7 @@ def run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile_
     store = jclass("moe.baas.aio.ProfileStore")
     store.beginConfigUse(str(profile_path))
     try:
+        gate.logProfile(str(profile_path), manual_task or "restart")
         return _run(files_dir, bridge, native, gate, cycles, task, profile_path, manual_task, options_json)
     finally:
         store.endConfigUse()
@@ -311,6 +312,7 @@ def _run(files_dir, bridge, native, gate, cycles=0, task="core_managed", profile
                 report.pop("failureLog", None)
                 report.pop("failureCause", None)
                 report["workflowLog"].clear()
+                gate.logTask(activity)
                 checkpoint("Core: " + activity)
                 if activity not in func_dict and activity != "refresh_resources":
                     # A task added by a newer core stays in event.json after rolling back; keep it but skip it.

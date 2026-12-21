@@ -14,6 +14,7 @@
     <string name="action_stop_task">停止任务</string>
     <string name="action_restart">重新启动</string>
     <string name="status_saved">已保存</string>
+    <string name="status_copied">已复制</string>
     <string name="action_discard">放弃</string>
     <string name="action_continue_editing">继续编辑</string>
     <string name="confirm_discard_changes">放弃未保存的修改？</string>
@@ -333,7 +334,13 @@
     <string name="accessibility_run_task_now">立即执行%1$s</string>
     <string name="accessibility_enable_task">启用%1$s</string>
     <string name="accessibility_configure_task">配置%1$s</string>
-    <string name="log_search">搜索日志</string>
+    <string name="log_search">搜索配置、任务或日志</string>
+    <string name="log_search_short">配置、任务或日志</string>
+    <string name="log_copy_task">复制本次任务日志</string>
+    <string name="log_expand">展开上下文</string>
+    <string name="log_collapse">收起上下文</string>
+    <string name="log_match_count">匹配 %1$d 条</string>
+    <string name="log_match_limit">匹配 %1$d+ 条</string>
     <string name="log_clear_search">清除搜索</string>
     <string name="log_level_all">全部日志</string>
     <string name="log_level_info">INFO 信息</string>

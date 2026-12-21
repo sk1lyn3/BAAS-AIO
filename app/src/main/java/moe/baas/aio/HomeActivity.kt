@@ -1152,7 +1152,7 @@ class HomeActivity : PreviewActivity() {
             LogLevels(logLevel, Modifier.weight(1f).homeItem()) { logLevel = it }
             LogCount(logModel, Modifier.width(80.dp))
         }
-        LogOutput(logModel, followLogs, 10.dp, Modifier.fillMaxWidth().weight(1f))
+        LogOutput(logModel, followLogs, 10.dp, Modifier.fillMaxWidth().weight(1f)) { followLogs = false }
     }
 
     // ---------------------------------------------------------------- 设置

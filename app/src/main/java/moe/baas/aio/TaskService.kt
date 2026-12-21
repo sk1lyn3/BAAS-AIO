@@ -138,7 +138,7 @@ class TaskService : Service() {
                     stopSelf(); return START_NOT_STICKY
                 }
                 if (!managedBatch && ManagedMode.enabled) { stopSelf(); return START_NOT_STICKY }
-                gate = TaskGate(); cycles = intent.getIntExtra("cycles", 0)
+                gate = TaskGate(applicationContext); cycles = intent.getIntExtra("cycles", 0)
                 taskName = intent.getStringExtra("task") ?: "core_profile"
                 profilePath = null
                 manualTask = null; taskOptions = "{}"

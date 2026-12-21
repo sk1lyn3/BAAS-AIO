@@ -17,11 +17,11 @@ object TaskRuntime {
     }
     internal fun finishProbe() { probeRunning.set(false); bump() }
     private val listeners = CopyOnWriteArraySet<(String) -> Unit>()
-    fun appendLog(level: Int, message: String) {
+    internal fun appendLog(level: Int, message: String, section: LogSection? = null) {
         val line = message.trimEnd('\r', '\n')
         if (line.isBlank()) return
         DebugTrace.persist(level, line)
-        TaskLog.append(level, line)
+        TaskLog.append(level, line, section)
     }
     private val main = Handler(Looper.getMainLooper())
     private var snapshotFile: java.io.File? = null
@@ -62,16 +62,20 @@ object TaskRuntime {
     }
 }
 
-class TaskGate {
+class TaskGate(context: android.content.Context? = null) {
     private val lock = Object()
     private var pause = false
     private var stop = false
     private var resumeGeneration = 0
     private var pauseStartedNs: Long? = null
     private var pausedNs = 0L
+    private val sections = LogSections(context)
+    fun logProfile(path: String, task: String) = sections.profile(path, task)
+    fun logTask(task: String) = sections.task(task)
     fun log(level: Int, message: String) {
+        sections.message(level, message, System.currentTimeMillis())
         if (BuildConfig.DEBUG) android.util.Log.i("BaasCore", message)
-        if (level != 0 || BuildConfig.DEBUG) TaskRuntime.appendLog(level, message)
+        if (level != 0 || BuildConfig.DEBUG) TaskRuntime.appendLog(level, message, sections.current)
     }
     fun queue(value: String) = synchronized(lock) {
         val state = JSONObject(progress).put("queue", org.json.JSONArray(value))
