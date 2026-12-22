@@ -1576,7 +1576,7 @@
           "title": "长度",
           "lines": [
             "可以只写前几项，没写到的区域不上课",
-            "最多写到本区服的区域数：国服 11 个，国际服、日服 12 个；写多了任务会出错"
+            "各服最多填 12 项，第 12 项对应狂猎综合艺术地区"
           ]
         }
       ],
@@ -1587,8 +1587,8 @@
         }
       ],
       "_src": [
-        "src: module/lesson.py:42-47（for k in range(len(lesson_times))，0 跳过，按下标取 static lesson_region_name[区服]）",
-        "区域数：default_config.py lesson_region_name — 国服 11、国际服/日服 12；超出时 region_name[k] 越界报错"
+        "src: module/lesson.py implement（按顺序读取 lesson_times，跳过 0）",
+        "src: core/config/default_config.py lesson_region_name（各服均为 12 个地区）"
       ]
     },
     "explore_normal_task_list": {
