@@ -200,7 +200,7 @@
     <string name="time_seconds">秒</string>
     <string name="task_stop_managed_first">请先停止当前任务或托管</string>
     <string name="server_not_supported">此服务器的运行支持尚未接入</string>
-    <string name="preview_panel_off">关闭显示</string>
+    <string name="preview_panel_off">息屏运行</string>
     <string name="profile_choose">选择配置</string>
     <string name="profile_manage">管理</string>
     <string name="preview_collapse">收起预览</string>
