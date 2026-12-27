@@ -2024,12 +2024,25 @@
         "task_utils.py:452-500 employ_units（编队 → 预设 → 第 i 个标签 → 找到 j 号预设并使用）；:412 属性不够时按 爆发→神秘→振动→贯穿→爆发 借用"
       ]
     },
+    "totalForceFightMode": {
+      "title": "挑战模式",
+      "summary": "仅领奖不会使用挑战券。自动挑战会尝试逐级通关，成功后自动扫荡。高难手动可为更高难度留票。"
+    },
     "totalForceFightDifficulty": {
-      "title": "最高挑战难度",
-      "summary": "只支持自动战斗，请先在游戏里开启总力战的自动战斗。",
-      "_src": [
-        "src: module/total_assault.py（只使用游戏内自动战斗），经用户确认"
-      ]
+      "title": "自动挑战上限",
+      "summary": "自动战斗按第 1 至第 4 队的顺序出击，跳过无法出击的队伍。请提前在游戏内配好队伍。"
+    },
+    "totalForceFightManualDifficulty": {
+      "title": "手动目标难度",
+      "summary": "高难手动模式下，目标难度须高于自动挑战上限，否则按自动挑战执行。"
+    },
+    "totalForceFightReserveTickets": {
+      "title": "手动挑战留票",
+      "summary": "仅在高难手动模式下生效。首次向自动上限推进会用票。等待手动通关时，填 0 不留票，填 -1 全部保留。检测到手动目标已通关后可用剩余票扫荡。"
+    },
+    "totalForceFightUnfinishedAction": {
+      "title": "未完成的挑战",
+      "summary": "保留并跳过会暂停本次挑战和扫荡。放弃挑战会先结束当前战斗，再按设置使用剩余挑战券。"
     }
   }
 }

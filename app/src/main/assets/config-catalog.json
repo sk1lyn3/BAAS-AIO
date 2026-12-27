@@ -827,42 +827,64 @@
     "title": "总力战",
     "fields": [
       {
-        "key": "totalForceFightDifficulty",
-        "label": "最高挑战难度",
+        "key": "totalForceFightMode",
+        "label": "挑战模式",
         "options": [
-          {
-            "value": "NORMAL",
-            "label": "NORMAL"
-          },
-          {
-            "value": "HARD",
-            "label": "HARD"
-          },
-          {
-            "value": "VERYHARD",
-            "label": "VERYHARD"
-          },
-          {
-            "value": "HARDCORE",
-            "label": "HARDCORE"
-          },
-          {
-            "value": "EXTREME",
-            "label": "EXTREME"
-          },
-          {
-            "value": "INSANE",
-            "label": "INSANE"
-          },
-          {
-            "value": "TORMENT",
-            "label": "TORMENT"
-          }
-        ],
-        "min": null,
-        "max": null,
-        "numeric": false,
-        "boolean": false
+          {"value": "manual_only", "label": "仅领奖"},
+          {"value": "auto", "label": "自动挑战"},
+          {"value": "manual_high", "label": "高难手动"}
+        ]
+      },
+      {
+        "key": "totalForceFightDifficulty",
+        "label": "自动挑战上限",
+        "options": [
+          {"value": "NORMAL", "label": "NORMAL"},
+          {"value": "HARD", "label": "HARD"},
+          {"value": "VERYHARD", "label": "VERYHARD"},
+          {"value": "HARDCORE", "label": "HARDCORE"},
+          {"value": "EXTREME", "label": "EXTREME"},
+          {"value": "INSANE", "label": "INSANE"},
+          {"value": "TORMENT", "label": "TORMENT"},
+          {"value": "LUNATIC", "label": "LUNATIC"}
+        ]
+      },
+      {
+        "key": "totalForceFightManualDifficulty",
+        "label": "手动目标难度",
+        "options": [
+          {"value": "NORMAL", "label": "NORMAL"},
+          {"value": "HARD", "label": "HARD"},
+          {"value": "VERYHARD", "label": "VERYHARD"},
+          {"value": "HARDCORE", "label": "HARDCORE"},
+          {"value": "EXTREME", "label": "EXTREME"},
+          {"value": "INSANE", "label": "INSANE"},
+          {"value": "TORMENT", "label": "TORMENT"},
+          {"value": "LUNATIC", "label": "LUNATIC"}
+        ]
+      },
+      {
+        "key": "totalForceFightReserveTickets",
+        "label": "手动挑战留票",
+        "options": [], "min": -1, "max": null, "numeric": true
+      },
+      {
+        "key": "totalForceFightUnfinishedAction",
+        "label": "未完成的挑战",
+        "options": [
+          {"value": "pause", "label": "保留并跳过"},
+          {"value": "cancel", "label": "放弃挑战"}
+        ]
+      },
+      {
+        "key": "totalForceFightCollectAccumulatedReward",
+        "label": "领取累计积分奖励",
+        "options": [], "boolean": true
+      },
+      {
+        "key": "totalForceFightCollectSeasonReward",
+        "label": "领取排名奖励",
+        "options": [], "boolean": true
       }
     ]
   },
@@ -981,6 +1003,7 @@
 ],
 "hidden": [
   "CommonShopCatalog", "TacticalChallengeShopCatalog",
+  "total_assault", "lesson_region_catalog",
   "activity_resource_scan_enabled", "final_restriction_rls",
   "name", "_pass", "ap", "creditpoints", "pyroxene", "tactical_challenge_coin", "bounty_coin",
   "alreadyCreateTime", "last_refresh_config_time", "create_item_holding_quantity",
