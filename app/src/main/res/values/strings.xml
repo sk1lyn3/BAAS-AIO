@@ -116,8 +116,6 @@
     <string name="team_group">第 %1$d 组</string>
     <string name="team_number">编队 %1$d</string>
     <string name="team_slot">第 %1$d 组第 %2$d 个</string>
-    <string name="input_check_item">请检查第 %1$d 项数值</string>
-    <string name="lesson_area_number">第 %1$d 区域</string>
     <string name="match_number">第 %1$d 场</string>
     <string name="activity_no_data">无活动数据</string>
     <string name="activity_generic_entry">使用通用活动入口</string>

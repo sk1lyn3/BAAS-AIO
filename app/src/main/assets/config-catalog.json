@@ -920,7 +920,7 @@
     ]
   },
   {
-    "title": "作战演习（联合火力）",
+    "title": "综合战术测试",
     "fields": [
       {
         "key": "drill_enable_sweep",
@@ -950,14 +950,10 @@
           {
             "value": "4",
             "label": "4"
-          },
-          {
-            "value": "5",
-            "label": "5"
           }
         ],
         "min": 1,
-        "max": 5,
+        "max": 4,
         "numeric": false,
         "boolean": false,
         "kind": "slots"
@@ -1033,7 +1029,7 @@
   "tactical_challenge_shop": {"group": "战术挑战商店", "tag": "商店"},
   "total_assault": {"group": "总力战", "tag": "总力战"},
   "final_restriction_rls": {"group": "无限制决战", "tag": "决战"},
-  "joint_firing_drill": {"group": "作战演习（联合火力）", "tag": "演习"},
+  "joint_firing_drill": {"group": "综合战术测试", "tag": "演习"},
   "normal_task": {"group": "扫荡次数"},
   "hard_task": {"group": "扫荡次数"},
   "rewarded_task": {"group": "扫荡次数", "tag": "通缉"},

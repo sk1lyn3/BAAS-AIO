@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.widget.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -169,13 +170,17 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
             Column {
                 var first = true
                 val active = !canEdit
+                val drill = fields.filter {
+                    val key = it.getString("key")
+                    key == "drill_difficulty_list" || key == "drill_fight_formation_list"
+                }
                 for (field in fields) {
                     val key = field.getString("key")
                     if (!shown(key)) continue
-                    val value = draft.get(key)
+                    if (field in drill && field != drill.first()) continue
                     if (!first && field.optBoolean("divider", true)) Box(Modifier.fillMaxWidth().height(1.dp).background(Ui.Divider))
                     first = false
-                    Line(field, key, value, active)
+                    if (field in drill) DrillRounds(drill, !active) else Line(field, key, draft.get(key), active)
                     extras[key]?.let { Box(Modifier.item()) { it() } }
                 }
             }
@@ -276,7 +281,7 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
         when (field.optString("kind")) {
             "shop" -> editShop(field, value as JSONArray)
             "teams" -> editTeams(field, value as JSONArray)
-            "slots" -> if (key == "lesson_times") editText(field, value) else editSlots(field, value as JSONArray)
+            "slots" -> editText(field, value)
             else -> {
                 val options = field.optJSONArray("options")
                 if (options != null && options.length() > 0) menuFor = key
@@ -370,30 +375,33 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { safely { set(field, copy); dialog.dismiss() } } }
         dialog.show()
     }
-    /** kind "slots" (drill_difficulty_list / drill_fight_formation_list): one number per slot. Teams use editTeams. */
-    private fun editSlots(field: JSONObject, value: JSONArray) {
-        val copy = JSONArray(value.toString()); val body = column()
-        val slots = mutableListOf<NumberInput>()
-        for (r in 0 until copy.length()) {
-            val controls = row()
-            controls.item(text(context.getString(if (field.getString("key") == "lesson_times") R.string.lesson_area_number else R.string.match_number, r + 1), 12f), 1f)
-            val input = NumberInput(context, copy.get(r).toString(), field.getString("label") + " ${r + 1}",
-                if (field.isNull("min")) null else field.get("min").toString().toBigDecimal(),
-                if (field.isNull("max")) Int.MAX_VALUE.toBigDecimal() else field.get("max").toString().toBigDecimal())
-            slots += input; controls.item(input, 1f)
-            body.item(controls)
+
+    @Composable
+    private fun DrillRounds(fields: List<JSONObject>, enabled: Boolean) {
+        val choices = listOf("1", "2", "3", "4")
+        repeat(3) { round ->
+            if (round > 0) Divider(Ui.Divider)
+            val title = context.getString(R.string.match_number, round + 1)
+            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).alpha(if (enabled) 1f else .55f),
+                verticalAlignment = Alignment.CenterVertically) {
+                BText(title, 12.5f, modifier = Modifier.defaultMinSize(minWidth = 58.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (field in fields) {
+                        val name = field.getString("label")
+                        val values = draft.getJSONArray(field.getString("key"))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            BText(name, 12f, Ui.Muted, Modifier.defaultMinSize(minWidth = 42.dp))
+                            Segments(choices, values.getInt(round) - 1, Modifier.weight(1f),
+                                enabled = enabled, descriptions = choices.map { "$title $name $it" }) { index ->
+                                safely { set(field, JSONArray(values.toString()).put(round, index + 1), refresh = false) }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        val panel = column().apply {
-            setPadding(UiTheme.dp(context, 12), UiTheme.dp(context, 4), UiTheme.dp(context, 12), UiTheme.dp(context, 4))
-            addView(ScrollView(context).apply { addView(body) }, LinearLayout.LayoutParams(-1, UiTheme.dp(context, 280)))
-        }
-        val dialog = UiTheme.dialog(context).setTitle(field.getString("label"))
-            .setView(panel).setNegativeButton(context.getString(R.string.action_cancel), null).setPositiveButton(context.getString(R.string.action_ok), null).create()
-        dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            safely { slots.forEachIndexed { i, input -> copy.put(i, requireNotNull(input.value) { context.getString(R.string.input_check_item, i + 1) }.toBigDecimal().intValueExact()) }; set(field, copy); dialog.dismiss() }
-        } }; dialog.show()
-        dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
+
     private fun safely(action: () -> Unit) {
         try { action() } catch (error: Exception) { UiTheme.dialog(context).setMessage(error.message ?: context.getString(R.string.config_operation_failed)).setPositiveButton(context.getString(R.string.action_ok), null).show() }
     }

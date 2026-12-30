@@ -337,7 +337,7 @@ fun Modifier.field(focused: Boolean = false, invalid: Boolean = false): Modifier
  */
 @Composable
 fun Segments(labels: List<String>, selected: Int, modifier: Modifier = Modifier, textSize: Float = 12f, height: Dp = 36.dp,
-             colors: List<Color>? = null, descriptions: List<String>? = null, change: (Int) -> Unit) {
+             colors: List<Color>? = null, descriptions: List<String>? = null, enabled: Boolean = true, change: (Int) -> Unit) {
     val outer = RoundedCornerShape(12.dp)
     if (colors == null) {
         val pos by animateFloatAsState(selected.toFloat(), spring(dampingRatio = 0.75f, stiffness = 600f), label = "seg")
@@ -349,7 +349,7 @@ fun Segments(labels: List<String>, selected: Int, modifier: Modifier = Modifier,
                 labels.forEachIndexed { index, label ->
                     val on = index == selected
                     Box(Modifier.weight(1f).height(height - 6.dp).clip(RoundedCornerShape(9.dp))
-                        .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab) { if (!on) change(index) }
+                        .clickable(remember { MutableInteractionSource() }, null, enabled = enabled, role = Role.Tab) { if (!on) change(index) }
                         .then(descriptions?.getOrNull(index)?.let { d -> Modifier.semantics { contentDescription = d } } ?: Modifier),
                         contentAlignment = Alignment.Center) {
                         val tc by animateColorAsState(if (on) Color.White else Ui.Muted, tween(180), label = "segText")
@@ -371,7 +371,7 @@ fun Segments(labels: List<String>, selected: Int, modifier: Modifier = Modifier,
                     Modifier.weight(1f).padding(start = if (index == 0) 0.dp else 2.dp, end = if (index == labels.lastIndex) 0.dp else 2.dp)
                         .background(bg, shape).border(1.dp, color.copy(alpha = if (on) 0.7f else 0.22f), shape).clip(shape)
                         .defaultMinSize(minHeight = height)
-                        .clickable(role = Role.Tab) { if (!on) change(index) }
+                        .clickable(enabled = enabled, role = Role.Tab) { if (!on) change(index) }
                         .then(descriptions?.getOrNull(index)?.let { d -> Modifier.semantics { contentDescription = d } } ?: Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
