@@ -82,6 +82,18 @@ class ConfigCatalog(catalogText: String, defaultsText: String, staticText: Strin
     }
     /** [saved] is the profile's current value: option values in it stay valid even if this catalog no longer lists them. */
     fun validate(key: String, value: Any, saved: Any? = null) {
+        if (key == LessonPlan.ORDER) {
+            require(value is JSONArray && (0 until value.length()).all { value.get(it) is Int })
+            return
+        }
+        if (key == LessonPlan.REWARDS) {
+            require(value is JSONArray)
+            for (i in 0 until value.length()) {
+                val row = value.getJSONArray(i)
+                require((0 until row.length()).all { row.getString(it) in LessonPlan.tiers })
+            }
+            return
+        }
         val field = (fields() + otherFields).firstOrNull { it.getString("key") == key } ?: error("Unknown configuration field: $key")
         val original = defaults.get(key)
         require(when (original) {

@@ -251,6 +251,16 @@ fun BButton(
     }
 }
 
+@Composable
+internal fun DialogButton(label: String, modifier: Modifier = Modifier, primary: Boolean = false,
+                          enabled: Boolean = true, onClick: () -> Unit) {
+    val style = DialogButtonStyle
+    BButton(label, modifier, primary = primary, flat = true, enabled = enabled, disabledAlpha = 1f,
+        textSize = style.textSize, minWidth = style.minWidth.dp, minHeight = style.minHeight.dp,
+        radius = style.radius.dp, padding = PaddingValues(horizontal = style.padding.dp),
+        fill = if (primary) Ui.Blue else if (enabled) Color.Transparent else Ui.Pale, onClick = onClick)
+}
+
 /** Compact region label for profile lists, using the same colors in both app variants. */
 @Composable
 fun ServerBadge(server: String) {

@@ -116,6 +116,18 @@
     <string name="team_group">第 %1$d 组</string>
     <string name="team_number">编队 %1$d</string>
     <string name="team_slot">第 %1$d 组第 %2$d 个</string>
+    <string name="lesson_plan">课程安排</string>
+    <string name="lesson_summary">%1$d 区 · %2$d 次</string>
+    <string name="lesson_add">添加地区</string>
+    <string name="lesson_count_label">%1$s上课次数</string>
+    <string name="lesson_tier_label">%1$s %2$s</string>
+    <string name="lesson_region_limit">最多填写 %1$d 个地区</string>
+    <string-array name="lesson_tiers">
+        <item>初级</item>
+        <item>普通</item>
+        <item>高级</item>
+        <item>特级</item>
+    </string-array>
     <string name="match_number">第 %1$d 场</string>
     <string name="activity_no_data">无活动数据</string>
     <string name="activity_generic_entry">使用通用活动入口</string>

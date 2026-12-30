@@ -89,16 +89,22 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
         putString("original", baseline.values.toString()); putString("draft", draft.toString())
     }
     private fun changes() = JSONObject().apply {
-        (catalog.fields() + catalog.otherFields).forEach { field ->
-            val key = field.getString("key")
+        fun include(key: String) {
             if (draft.get(key).toString() != baseline.values.get(key).toString()) put(key, draft.get(key))
         }
+        (catalog.fields() + catalog.otherFields).forEach { include(it.getString("key")) }
+        // The lesson picker saves these alongside counts, without standalone settings.
+        if (catalog.defaults.has(LessonPlan.ORDER)) include(LessonPlan.ORDER)
+        if (draft.has(LessonPlan.REWARDS)) include(LessonPlan.REWARDS)
     }
-    private fun set(field: JSONObject, value: Any, refresh: Boolean = true) {
+    private fun set(field: JSONObject, value: Any, refresh: Boolean = true) =
+        set(mapOf(field.getString("key") to value), refresh)
+
+    private fun set(values: Map<String, Any>, refresh: Boolean = true) {
         check(canEdit) { context.getString(R.string.config_running_read_only) }
-        catalog.validate(field.getString("key"), value, baseline.values.get(field.getString("key")))
-        draft.put(field.getString("key"), value)
-        if (field.getString("key") == "server") catalog.alignShops(draft)
+        values.forEach { (key, value) -> catalog.validate(key, value, baseline.values.get(key)) }
+        values.forEach { (key, value) -> draft.put(key, value) }
+        if ("server" in values) catalog.alignShops(draft)
         if (refresh) redraw() else { stamp++; changed() }
     }
     private fun shown(key: String): Boolean {
@@ -114,6 +120,10 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
     }
     private fun display(field: JSONObject, value: Any): String {
         if (field.optBoolean("readOnly")) return when (value) { is JSONArray -> context.getString(R.string.item_count, value.length()); is JSONObject -> context.getString(R.string.item_count, value.length()); else -> value.toString() }
+        if (field.getString("key") == LessonPlan.TIMES && value is JSONArray) {
+            val counts = (0 until value.length()).map { value.optInt(it) }
+            return context.getString(R.string.lesson_summary, counts.count { it > 0 }, counts.sum())
+        }
         if (value is JSONArray) return when (field.optString("kind")) {
             "shop" -> context.getString(R.string.goods_count, (0 until value.length()).count { value.optInt(it) == 1 })
             "teams" -> context.getString(R.string.team_count, value.length())
@@ -250,7 +260,21 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (locked) Box(Modifier.width(10.dp)) else Chevron(menuFor == key, Modifier.width(20.dp).fillMaxHeight(), alpha = .65f)
                         }
-                        if (menuFor == key) {
+                        if (key == LessonPlan.TIMES && menuFor == key) {
+                            val plan = androidx.compose.runtime.remember { LessonPlan(catalog, draft) }
+                            LessonPicker(plan, dismiss = { menuFor = null }, manual = {
+                                editText(field, plan.times()) { replacement ->
+                                    val counts = replacement as JSONArray
+                                    require(counts.length() <= plan.names.size) {
+                                        context.getString(R.string.lesson_region_limit, plan.names.size)
+                                    }
+                                    catalog.validate(key, counts)
+                                    plan.counts.indices.forEach { plan.setCount(it, counts.optInt(it, 0).toString()) }
+                                }
+                            }, confirm = {
+                                safely { set(plan.changes()); menuFor = null }
+                            })
+                        } else if (menuFor == key) {
                             val options = field.getJSONArray("options")
                             val labels = (0 until options.length()).map { options.getJSONObject(it).getString("label") }
                             val selected = (0 until options.length()).firstOrNull { options.getJSONObject(it).getString("value") == value.toString() } ?: -1
@@ -281,7 +305,7 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
         when (field.optString("kind")) {
             "shop" -> editShop(field, value as JSONArray)
             "teams" -> editTeams(field, value as JSONArray)
-            "slots" -> editText(field, value)
+            "slots" -> menuFor = key
             else -> {
                 val options = field.optJSONArray("options")
                 if (options != null && options.length() > 0) menuFor = key
@@ -289,7 +313,7 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
             }
         }
     }
-    private fun editText(field: JSONObject, value: Any) {
+    private fun editText(field: JSONObject, value: Any, accept: (Any) -> Unit = { set(field, it) }) {
         val input = UiTheme.input(context).apply {
             setText(if (value is JSONArray) (0 until value.length()).joinToString(", ") { value.getString(it) } else value.toString())
             if (field.optBoolean("numeric") || catalog.defaults.get(field.getString("key")) is Number) {
@@ -317,7 +341,7 @@ class ConfigForm(private val context: Context, val profileId: String, state: Bun
                         } else JSONArray(raw.split(',', '，', '\n').map { it.trim() }.filter { it.isNotEmpty() })
                         else -> if (field.getString("key") == "main_story_regions") MainStoryEpisodes.normalize(raw) else raw
                     }
-                    set(field, replacement); dialog.dismiss()
+                    accept(replacement); dialog.dismiss()
                 }
             }
         }; dialog.show()

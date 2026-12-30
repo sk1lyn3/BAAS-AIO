@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -115,7 +117,8 @@ class NumberRules(val minimum: BigDecimal? = null, val maximum: BigDecimal? = nu
 }
 
 @Composable
-fun NumberField(text: String, onText: (String) -> Unit, label: String, rules: NumberRules, modifier: Modifier = Modifier, editable: Boolean = true) {
+fun NumberField(text: String, onText: (String) -> Unit, label: String, rules: NumberRules,
+                modifier: Modifier = Modifier, editable: Boolean = true, framed: Boolean = true) {
     var focused by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -123,12 +126,16 @@ fun NumberField(text: String, onText: (String) -> Unit, label: String, rules: Nu
     val number = text.trim().toBigDecimalOrNull()
     val minusOn = editable && valid && (number == null || rules.minimum == null || number > rules.minimum)
     val plusOn = editable && valid && (number == null || rules.maximum == null || number < rules.maximum)
-    Row(modifier.field(focused, !valid).clip(RoundedCornerShape(10.dp)), verticalAlignment = Alignment.CenterVertically) {
+    val frame = if (framed || !valid) modifier.field(focused, !valid) else modifier
+    Row(frame.clip(RoundedCornerShape(10.dp)), verticalAlignment = Alignment.CenterVertically) {
         @Composable fun step(symbol: String, description: String, on: Boolean, direction: Int) = Ui.Quiet {
             Box(Modifier.width(32.dp).height(36.dp).alpha(if (on) 1f else .3f)
                 .clickable(enabled = on, role = Role.Button) { onText(rules.increment(text, direction)) }
                 .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-                BText(symbol, 20f, Ui.Blue, padding = NoPadding)
+                if (framed) BText(symbol, 20f, Ui.Blue, padding = NoPadding)
+                else androidx.compose.material3.Icon(if (direction < 0) UiIcons.Minus else UiIcons.Add, null,
+                    Modifier.size(26.dp).background(Ui.Pale, CircleShape).padding(4.dp),
+                    tint = Ui.DeepBlue)
             }
         }
         step("−", context.getString(R.string.accessibility_decrease, label), minusOn, -1)

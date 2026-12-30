@@ -1570,7 +1570,7 @@
     },
     "lesson_times": {
       "title": "各区域上课次数",
-      "summary": "按课程表区域顺序逐项填写次数，0 = 跳过；课程券不足时提前结束。",
+      "summary": "按添加顺序上课，课程券用完后结束。直接输入时按地区编号填写次数，0 表示跳过。",
       "sections": [
         {
           "title": "长度",
@@ -1587,7 +1587,7 @@
         }
       ],
       "_src": [
-        "src: module/lesson.py implement（按顺序读取 lesson_times，跳过 0）",
+        "src: module/lesson.py implement（按 lesson_region_order 读取 lesson_times，跳过 0）",
         "src: core/config/default_config.py lesson_region_name（各服均为 12 个地区）"
       ]
     },

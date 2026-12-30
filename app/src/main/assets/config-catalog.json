@@ -683,6 +683,10 @@
           {
             "value": "3",
             "label": "3"
+          },
+          {
+            "value": "4",
+            "label": "4"
           }
         ],
         "min": null,
@@ -999,7 +1003,7 @@
 ],
 "hidden": [
   "CommonShopCatalog", "TacticalChallengeShopCatalog",
-  "total_assault", "lesson_region_catalog",
+  "total_assault", "lesson_region_catalog", "lesson_region_order",
   "activity_resource_scan_enabled", "final_restriction_rls",
   "name", "_pass", "ap", "creditpoints", "pyroxene", "tactical_challenge_coin", "bounty_coin",
   "alreadyCreateTime", "last_refresh_config_time", "create_item_holding_quantity",
