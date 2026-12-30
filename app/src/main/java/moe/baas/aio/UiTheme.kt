@@ -12,6 +12,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
+import android.util.StateSet
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -20,6 +22,15 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+
+/** Dialog button dimensions shared by platform dialogs and Compose pickers. */
+internal object DialogButtonStyle {
+    const val minWidth = 76
+    const val minHeight = 40
+    const val radius = 12
+    const val padding = 16
+    const val textSize = 14f
+}
 
 /** Shared native styling for the portrait UI, using the BAAS WebUI palette. */
 object UiTheme {
@@ -153,18 +164,25 @@ object UiTheme {
         style(dialog.getButton(AlertDialog.BUTTON_NEUTRAL), false)
         (dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.parent as? View)?.setPadding(dp(context, 16), dp(context, 4), dp(context, 16), dp(context, 14))
     }
-    /** v3 dialog button look: gradient primary or outlined secondary; a button disabled before styling gets a pale fill. */
+    /** Bind both states once. A picker can enable its confirm button after loading. */
     fun styleButton(button: Button, primary: Boolean) = button.apply {
-        isAllCaps = false; textSize = 14f; stateListAnimator = null
+        val style = DialogButtonStyle
+        isAllCaps = false; textSize = style.textSize; stateListAnimator = null
         typeface = Typeface.create("sans-serif", if (primary) Typeface.BOLD else Typeface.NORMAL)
-        minHeight = dp(context, 40); minimumHeight = dp(context, 40); minWidth = dp(context, 76); minimumWidth = dp(context, 76)
-        setPadding(dp(context, 16), 0, dp(context, 16), 0)
+        minHeight = dp(context, style.minHeight); minimumHeight = minHeight
+        minWidth = dp(context, style.minWidth); minimumWidth = minWidth
+        val inset = dp(context, style.padding)
+        setPadding(inset, 0, inset, 0)
         val shape = if (primary) GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Ui.Cyan.toArgb(), Ui.Blue.toArgb(), Ui.BlueDeep.toArgb())).apply {
-            cornerRadius = dp(context, 12).toFloat()
-        } else background(context, Color.TRANSPARENT, 12).apply { setStroke(dp(context, 1), border) }
-        background = if (isEnabled) RippleDrawable(ColorStateList.valueOf(if (primary) 0x33FFFFFF else if (BuildConfig.DEBUG) Ui.Blue.copy(alpha = .10f).toArgb() else 0x1A0A93D8), shape, null)
-            else background(context, pale, 12).apply { setStroke(dp(context, 1), border) }
-        setTextColor(if (!isEnabled) muted else if (primary) Color.WHITE else blue)
+            cornerRadius = dp(context, style.radius).toFloat()
+        } else background(context, Color.TRANSPARENT, style.radius).apply { setStroke(dp(context, 1), border) }
+        val disabled = intArrayOf(-android.R.attr.state_enabled)
+        val ripple = if (primary) 0x33FFFFFF else Ui.Blue.copy(alpha = .10f).toArgb()
+        background = StateListDrawable().apply {
+            addState(disabled, background(context, pale, style.radius).apply { setStroke(dp(context, 1), border) })
+            addState(StateSet.WILD_CARD, RippleDrawable(ColorStateList.valueOf(ripple), shape, null))
+        }
+        setTextColor(ColorStateList(arrayOf(disabled, StateSet.WILD_CARD), intArrayOf(muted, if (primary) Color.WHITE else blue)))
     }
     fun inputPanel(context: Context, input: View) = column(context).apply {
         setPadding(dp(context, 16), dp(context, 12), dp(context, 16), dp(context, 8))

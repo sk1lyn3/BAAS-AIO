@@ -91,10 +91,7 @@ object StudentPicker {
                     selection = ready
                     content.removeAllViews()
                     content.addView(inset(context, ready.picker))
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
-                        isEnabled = true
-                        UiTheme.styleButton(this, primary = true)
-                    }
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
                 }
             }
         }

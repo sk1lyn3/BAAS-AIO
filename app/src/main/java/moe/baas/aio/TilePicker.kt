@@ -545,8 +545,8 @@ object TilePicker {
         val handle = build(context, items, working, options)
         UiTheme.dialog(context).setTitle(title)
             .setView(if (options.imageAspectRatio != null) handle.view else ScrollView(context).apply { addView(handle.view) })
-            .setNegativeButton("取消", null)
-            .setPositiveButton("确定") { _, _ -> onDone(handle.indices()) }
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_ok) { _, _ -> onDone(handle.indices()) }
             .show()
     }
 
